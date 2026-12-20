@@ -3,7 +3,7 @@
 The standalone Go MPV controller already publishes Home Assistant MQTT Discovery
 **sensors** for `playback`, `source`, `position`, `duration`, buffer metrics,
 `video_active`, and (after the separate lifecycle-fix PR) `error`.
-Its MQTT commands are at `html-display/mpv/+/set`.
+Its MQTT commands are at `html-display/mpv/+/set`. A new `source/set` request replaces the active video by default when PR #33 is deployed; unlike the REST endpoint, MQTT has no `replace:false` opt-out.
 
 Home Assistant's built-in MQTT integration does **not** implement MQTT
 `media_player` discovery. Do not publish
@@ -86,8 +86,9 @@ template:
 **Important behavior:** `media_play` **resumes** a paused video; it doesn't
 restart an earlier video when the controller is idle. Use Home Assistant's
 `media_player.play_media` action with a URL/path (or the existing REST endpoint)
-to start a new video. If a video is already playing, the controller refuses a
-second play request (no auto-replace).
+to start a new video. With PR #33 deployed, a new URL replaces the currently
+playing video. If PR #33 has not yet been deployed, the previous behavior
+rejects a second play request while busy.
 
 Apply the YAML using Home Assistant's configuration validation and restart.
 Verify `media_player.html_display_mpv` appears, follows playing/paused/buffering/
