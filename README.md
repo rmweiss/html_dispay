@@ -4,6 +4,17 @@ Minimal Go control server for a dedicated Chromium kiosk display.
 
 See the [documentation](docs/README.md) for current behavior, deployment notes, and planned work.
 
+## Independent MPV video playback
+
+The N100 also runs a separate Go MPV controller (HTTP port 8081) for temporary
+fullscreen video playback. It keeps the Chromium page running underneath, uses
+the highest-priority PipeWire/WirePlumber Takeover audio role, and restores
+background Squeezelite playback after video exit. The controller provides a
+minimal web form, REST playback controls and MQTT/Home Assistant state.
+See the [current MPV controller documentation](docs/mpv-controller.md) for
+deployment, commands and the replacement-by-default behavior introduced in
+PR #33. This is **separate** from the Chromium display API on port 8080.
+
 ## Pages
 
 - `GET /` shows an informational landing/status page
