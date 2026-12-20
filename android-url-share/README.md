@@ -30,7 +30,19 @@ local address, and never expose unauthenticated APIs to the Internet.
 ## Build and test
 
 From this directory on Fedora/Linux, with **Java 17** and **Android SDK 35**
-installed (Android Studio can install the SDK):
+installed (Android Studio can install the SDK). On Fedora, install Java 17
+alongside newer Java releases with `sudo dnf install java-17-openjdk-devel`.
+To select it for just this project's build:
+
+```sh
+JAVA_HOME=/usr/lib/jvm/java-17-openjdk make check
+```
+
+The Makefile checks the Java version before running Gradle, so a Java 25
+installation produces an actionable message instead of Gradle's cryptic
+`25.0.5` failure. This does not change your system-wide Java default.
+
+Other available commands:
 
 ```sh
 make help     # List available commands
