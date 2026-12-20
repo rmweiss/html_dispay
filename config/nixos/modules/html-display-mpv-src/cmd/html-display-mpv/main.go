@@ -94,16 +94,21 @@ func main(){
  action:=func(w http.ResponseWriter,r *http.Request,fn func()error){
   if r.Method!="POST"{http.Error(w,"method not allowed",405);return}
   err:=fn();if err!=nil{
-   code:=400;if errors.Is(err,player.ErrBusy){code=409}
+   code:=400;if errors.Is(err,player.ErrBusy){code=409}else if errors.Is(err,player.ErrReplaceTimeout){code=503}
    respond(w,code,map[string]string{"error":err.Error()});return
   }
   respond(w,200,p.Snapshot())
  }
  mux.HandleFunc("/api/player/play",func(w http.ResponseWriter,r *http.Request){
   action(w,r,func()error{
-   var body struct{Source string `json:"source"`}
+   var body struct{
+    Source string `json:"source"`
+    Replace *bool `json:"replace,omitempty"`
+   }
    if err:=decode(w,r,&body);err!=nil{return err}
-   _,err:=p.Play(body.Source);return err
+   replace:=true
+   if body.Replace!=nil{replace=*body.Replace}
+   _,err:=p.PlayWithReplace(body.Source,replace);return err
   })
  })
  mux.HandleFunc("/api/player/stop",func(w http.ResponseWriter,r *http.Request){action(w,r,p.Stop)})
