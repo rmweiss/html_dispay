@@ -11,10 +11,14 @@ on success, preserving the existing one-tap workflow.
 2. Launch Share to MPV, open **Settings**, enter the base address
    **http://html-display:8081** (or the display's LAN IP address) and save.
    Do not include /api/player/play.
-3. Use Play/Pause, Stop, −10s, +10s or drag the seek bar while a video plays.
+3. If Android sharing is unavailable, paste a video link into **Play a video URL**
+   on the remote and tap **Play URL**. The URL is sent to the same MPV
+   controller and replaces the current video. Submission feedback stays
+   visible while the remote continues updating playback status.
+4. Use Play/Pause, Stop, −10s, +10s or drag the seek bar while a video plays.
    The app shows the source, state, position, duration and available buffering
    information. Seek requires a known duration.
-4. Share a YouTube link using Android's Share menu. With a server configured,
+5. Share a YouTube link using Android's Share menu. With a server configured,
    the video is sent automatically. On HTTP 2xx the app closes; failures show
    an error and enable retry.
 
@@ -93,13 +97,15 @@ No production networking dependencies have been added.
 ### Manual tests
 
 1. Launch when MPV is idle; controls should be disabled.
-2. Start video elsewhere; ensure remote status updates, then pause, resume,
+2. Paste a YouTube URL into the remote and tap Play URL; verify playback
+   starts and that invalid URLs are rejected without contacting the server.
+3. Start video elsewhere; ensure remote status updates, then pause, resume,
    seek with ±10s and slider, and stop.
-3. Share a YouTube URL and confirm playback starts or replaces the existing
+4. Share a YouTube URL and confirm playback starts or replaces the existing
    video and the share screen closes. Check retry when Wi-Fi is disconnected.
-4. Upgrade over the old APK and confirm saved address migration.
-5. Background the remote; it should stop polling. Resume to refresh state.
-6. Confirm Bluetooth, Squeezelite and HDMI volume behavior remain unchanged.
+5. Upgrade over the old APK and confirm saved address migration.
+6. Background the remote; it should stop polling. Resume to refresh state.
+7. Confirm Bluetooth, Squeezelite and HDMI volume behavior remain unchanged.
 
 **Security:** Port 8081 serves an unauthenticated controller API. Restrict
 access to a trusted LAN; never expose it publicly. Android allows cleartext
