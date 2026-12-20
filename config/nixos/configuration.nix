@@ -202,6 +202,9 @@
   services.htmlDisplayMPV = {
     enable = true;
     httpListen = "0.0.0.0:8081";
+    # Private, manually maintained yt-dlp cookie export. Do not put its
+    # contents in Nix/Git; only the path is stored in this configuration.
+    youtubeCookiesFile = "/home/display/youtube-cookies.txt";
   };
 
   systemd.services.html-display-server = {
