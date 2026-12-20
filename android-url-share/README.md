@@ -6,19 +6,19 @@ a configured endpoint. It does not interpret YouTube links, play media, or
 know what the receiving service does.
 
 **Status:** source and unit tests added. No APK build or device test performed
-in this environment. The MPV HTTP endpoint path is **not verified** in the
-repository docs: configure the actual controller's endpoint.
+in this environment. The MPV endpoint was confirmed using a working curl example:
+`POST /api/player/play` with JSON field `source`.
 
 ## Using it
 
 1. Build and install the debug APK (below).
 2. Open **Share to MPV** from the Android launcher.
 3. Enter the complete local endpoint, for example
-   `http://html-display:8081/<actual-path>` (placeholder, NOT a verified path),
+   `http://html-display:8081/api/player/play` (replace hostname with the LAN IP if needed),
    then tap **Save endpoint**.
 4. In YouTube choose Share, then **Share to MPV**.
 5. The app sends `POST` with `Content-Type: application/json; charset=utf-8`
-   and body `{"url":"https://youtu.be/abc123"}`.
+   and body `{"source":"https://youtu.be/abc123"}`.
 6. HTTP 2xx closes the app; errors remain visible with a retry button.
 
 The phone must reach the endpoint over the LAN. There is no discovery,
@@ -82,7 +82,9 @@ Launching the app normally opens the *same* Activity to configure the
 destination. The UI is constructed directly in Kotlin rather than in an XML
 layout; there are no Compose, Retrofit, dependency injection, databases, or
 background services. HTTP 2xx means the receiver accepted the command,
-**not** that the video was actually played.
+**not** that the video was actually played. The first MPV variant sends
+`{"source":"..."}`. `HttpPoster.jsonBody(url, field = "url")` allows future
+variants to use a different JSON key without duplicating escaping logic.
 
 ### File map
 
