@@ -40,7 +40,7 @@ gradle :app:assembleDebug
 
 The project does not check in a Gradle wrapper yet. You can generate one via
 `gradle wrapper --gradle-version 8.9`. The versions are Android Gradle
-Plugin 8.7.3, Kotlin 2.0.21, Java 17, and JUnit 4.13.2.
+Plugin 8.7.3, Kotlin 2.0.21, Java 17, JUnit 4.13.2, and test-only MockWebServer 4.12.0.
 
 ## A code tour for Python developers
 
@@ -84,7 +84,7 @@ background services. HTTP 2xx means the receiver accepted the command,
 ### Testing
 
 The `testDebugUnitTest` task runs JVM unit tests without an Android emulator.
-The HTTP tests start an ephemeral loopback server and inspect the request.
+The HTTP tests use the test-only OkHttp MockWebServer library to start an ephemeral\nloopback server and inspect the request. No production networking library is added.
 For a manual test on a phone: share a YouTube watch URL and a `youtu.be` URL;
 verify the controller receives exactly one request; disable Wi-Fi to check
 failure reporting; change the endpoint and retry; restart the app to verify
