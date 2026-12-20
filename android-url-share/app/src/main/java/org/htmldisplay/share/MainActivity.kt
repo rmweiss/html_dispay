@@ -48,7 +48,7 @@ class MainActivity : Activity() {
         endpointField = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
-            hint = "http://html-display:8081/actual-path"
+            hint = "http://html-display:8081/api/player/play"
             setText(preferences.getString("endpoint", ""))
         }
         add(endpointField)
