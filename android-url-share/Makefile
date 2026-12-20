@@ -10,13 +10,14 @@
 # caches it under .gradle-local/ (ignored by Git). Android SDK + Java 17
 # are still required for Android builds.
 
+JAVA := $(if $(JAVA_HOME),$(JAVA_HOME)/bin/java,java)
 GRADLE_VERSION := 8.9
 GRADLE_SHA256 := d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab
 GRADLE_DIR := .gradle-local/gradle-$(GRADLE_VERSION)
 GRADLE := $(GRADLE_DIR)/bin/gradle
 APK := app/build/outputs/apk/debug/app-debug.apk
 
-.PHONY: help test apk check clean wrapper gradle-version
+.PHONY: help test apk check clean wrapper gradle-version check-java
 
 help:
 	@printf '%s\n' \
@@ -31,6 +32,18 @@ help:
 	  '' \
 	  'Prerequisites: Java 17, Android SDK 35, curl, unzip, sha256sum.' \
 	  'Run from android-url-share/.'
+
+# Gradle 8.9 cannot start under Java 25. Check the JVM that Gradle will use.
+# The Android Gradle Plugin 8.7.3 build is tested with JDK 17.
+check-java:
+	@version_line=$("$(JAVA)" -version 2>&1 | head -n 1); \\
+	major=$(printf '%s\\n' "$version_line" | sed -nE 's/.*version "?([0-9]+).*/\\1/p'); \\
+	if [ "$major" != "17" ]; then \\
+	  echo "Android build requires Java 17; detected: $version_line" >&2; \\
+	  echo "Fedora: sudo dnf install java-17-openjdk-devel" >&2; \\
+	  echo "Then: JAVA_HOME=/usr/lib/jvm/java-17-openjdk make check" >&2; \\
+	  exit 1; \\
+	fi
 
 $(GRADLE):
 	@command -v curl >/dev/null || { echo "Missing curl" >&2; exit 1; }
@@ -48,25 +61,25 @@ $(GRADLE):
 	@unzip -q .gradle-local/gradle-$(GRADLE_VERSION)-bin.zip -d .gradle-local
 	@rm -f .gradle-local/gradle-$(GRADLE_VERSION)-bin.zip
 
-test: $(GRADLE)
+test: check-java $(GRADLE)
 	$(GRADLE) :app:testDebugUnitTest
 
-apk: $(GRADLE)
+apk: check-java $(GRADLE)
 	$(GRADLE) :app:assembleDebug
 	@echo "APK: $(APK)"
 
-check: $(GRADLE)
+check: check-java $(GRADLE)
 	$(GRADLE) :app:testDebugUnitTest :app:assembleDebug
 	@echo "APK: $(APK)"
 
-clean: $(GRADLE)
+clean: check-java $(GRADLE)
 	$(GRADLE) clean
 
-gradle-version: $(GRADLE)
+gradle-version: check-java $(GRADLE)
 	$(GRADLE) --version
 
 # Optional: creates gradlew, gradlew.bat and gradle/wrapper/ files.
 # Once generated, run ./gradlew rather than system Gradle.
-wrapper: $(GRADLE)
+wrapper: check-java $(GRADLE)
 	$(GRADLE) wrapper --gradle-version $(GRADLE_VERSION) --distribution-type bin \
 	  --gradle-distribution-sha256-sum $(GRADLE_SHA256)
