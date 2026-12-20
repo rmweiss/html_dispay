@@ -5,7 +5,10 @@ import java.net.URL
 
 /** Synchronous HTTP. Call from a worker thread, never Android's UI thread. */
 object HttpPoster {
-    fun jsonBody(url: String) = "{\"url\":\"" + escape(url) + "\"}"
+    fun jsonBody(url: String, field: String = "source"): String {
+        require(field.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))) { "Invalid JSON field name" }
+        return "{\"" + field + "\":\"" + escape(url) + "\"}"
+    }
 
     private fun escape(value: String): String = buildString {
         for (char in value) {
