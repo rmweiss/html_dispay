@@ -1,6 +1,6 @@
-# First concept: temporary mpv playback
+# Historical concept: temporary MPV playback
 
-> **Status: first concept for discussion (2026-09-29).** This is a proposal, not implemented behavior or an agreed API. Validate the session and audio details on the N100 before treating them as requirements.
+> **Historical proposal (2026-09-29; superseded).** The implementation uses a **separate** Go MPV controller rather than adding child-process ownership to `html-display-server`. Its actual API is `/api/player`, not the `/api/media` endpoints sketched here. Fullscreen video and audio restoration have been verified on the N100. **Do not use the conceptual instructions or endpoint names below to configure the current system.** See the [current MPV controller guide](mpv-controller.md), [audio architecture](audio.md) and [Home Assistant integration](home-assistant-mpv.md).
 
 ## Goal
 
