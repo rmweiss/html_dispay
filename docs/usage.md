@@ -1,5 +1,11 @@
 # Using HTML Display
 
+**Separate video playback:** This page documents the Chromium kiosk control
+server on port 8080. To play temporary fullscreen videos with the independent
+MPV service on port 8081, use the [MPV controller guide](mpv-controller.md),
+including its web URL form, REST/MQTT commands and new-video replacement
+behavior. MPV playback does not replace the persistent Chromium page.
+
 ## Current behavior
 
 The server listens on port 8080 and attaches through Chrome DevTools Protocol (CDP) to an already running Chromium instance at `127.0.0.1:9222`. At startup it looks for an existing page target whose URL is exactly `http://127.0.0.1:8080/`. If Chromium or that target is unavailable, the process exits; the service manager should start it after the kiosk and restart it as needed. It controls that same tab rather than opening a second one.
