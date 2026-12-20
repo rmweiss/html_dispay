@@ -40,8 +40,8 @@ check-java:
 	major=$$(printf '%s\n' "$$version_line" | sed -nE 's/.*version "?([0-9]+).*/\1/p'); \
 	if [ "$$major" != "17" ]; then \
 	  echo "Android build requires Java 17; detected: $$version_line" >&2; \
-	  echo "Fedora: sudo dnf install java-17-openjdk-devel" >&2; \
-	  echo "Then: JAVA_HOME=/usr/lib/jvm/java-17-openjdk make check" >&2; \
+	  echo "Fedora: sudo dnf install adoptium-temurin-java-repository temurin-17-jdk" >&2; \
+	  echo "Then: JAVA_HOME=<path-to-temurin-17-JDK> make check" >&2; \
 	  exit 1; \
 	fi
 
