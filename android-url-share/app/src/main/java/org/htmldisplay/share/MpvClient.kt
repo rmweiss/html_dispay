@@ -34,6 +34,11 @@ class MpvClient(private val baseUrl: String) {
         )
     }
 
+    fun play(source: String) {
+        require(ShareUrl.isWebUrl(source)) { "Enter a valid HTTP(S) video URL" }
+        command("/api/player/play", JSONObject().put("source", source).toString())
+    }
+
     fun pause() = command("/api/player/pause")
     fun resume() = command("/api/player/resume")
     fun stop() = command("/api/player/stop")
