@@ -1,116 +1,200 @@
-# Independent MPV controller (draft implementation)
+# Independent MPV playback controller
 
-The independent Go controller lives in `config/nixos/modules/html-display-mpv-src/`. It does **not** control Chromium, interact with the TV/ExLink daemon, or change Home Assistant brightness. It starts a new MPV process for each video and uses the existing `html-display-mpv` wrapper to select the tested WirePlumber Takeover role. The Sway browser stays running underneath.
+**Implementation:** `config/nixos/modules/html-display-mpv-src/` (Go), with the
+NixOS module at `config/nixos/modules/mpv.nix`. The controller has been
+successfully run as a systemd service on the N100 appliance: fullscreen playback
+and return to Chromium at end of file, automatic Squeezelite audio restoration,
+HTTP controls, MQTT/Home Assistant states, cache metrics, and the minimal web
+form have been reported working. The **replacement behavior described below is
+introduced by PR #33 and still requires appliance validation**.
 
-**Status:** Proposed in a draft PR; built and appliance-tested behavior is **not yet confirmed**. The NixOS module is imported into `configuration.nix` but **disabled by default**.
+The controller is intentionally **independent** of `html-display-server`,
+the Chromium kiosk, and the Samsung TV/ExLink service. Chromium keeps running
+under the temporary fullscreen MPV window. The controller starts one MPV
+process at a time and uses the `html-display-mpv` audio wrapper.
 
-## Opt in (on a test deployment)
+## Deployment and configuration
 
-Add alongside the existing TV service configuration:
+The NixOS module is imported from `configuration.nix` and is disabled by
+default in the repository; enable it explicitly on the appliance:
 
 ```nix
 services.htmlDisplayMPV = {
   enable = true;
-  # The default only listens on 127.0.0.1 to avoid exposing unauthenticated commands.
   httpListen = "127.0.0.1:8081";
   mqttBroker = "tcp://192.168.10.12:1883";
+  mqttPrefix = "html-display/mpv";
   localRoots = [ "/home/display/Videos" ];
-  # mpvOptions = [ "--fullscreen" "--hwdec=vaapi" ... ];
 };
 ```
 
-Run `sudo nixos-rebuild build` before `sudo nixos-rebuild switch`. The build requires the system's Nixpkgs channel to provide `buildGoModule`; the Go module has no third-party dependencies (Nix `vendorHash = null`). The service unit is `html-display-mpv-controller.service` running as `display`; it is not tied to Sway/Chromium's lifecycle. The daemon discovers the `display` user's Wayland socket when launching MPV and uses the existing PulseAudio takeover wrapper.
-
-The HTTP listener is **loopback-only by default**. For remote LAN clients, explicitly set a LAN bind address and configure the firewall appropriately, or proxy with authentication. HTTP playback commands and the default MQTT TCP integration have no authentication. Do not expose either to untrusted networks. YouTube extraction can cause outbound requests and the URL allowlist is currently limited to **scheme** (HTTP/HTTPS), not destinations. The local media path is restricted to regular files inside symlink-resolved configured `localRoots`. Source URLs may be exposed through MQTT, so avoid credential-bearing URLs (URL userinfo is rejected).
-
-## Minimal web interface
-
-Open `http://127.0.0.1:8081/` (or use the SSH tunnel described below). The controller serves a small responsive page containing a video URL field, Play and Stop buttons, and current playback status. It uses the same REST endpoints as other clients. No additional package, web server, or front-end build is needed.
-
-For access from a trusted LAN, explicitly configure `services.htmlDisplayMPV.httpListen = "0.0.0.0:8081";` and add port 8081 to the existing NixOS firewall allowed TCP ports (retain port 8080). Then open `http://html-display:8081/` using the device's resolvable hostname or IP. This exposes the **entire unauthenticated MPV REST API**, not just the form; only do this on an appropriately restricted network. The default remains loopback-only. The form replaces the active video automatically when a new URL is submitted; Stop remains available.
-
-## HTTP API
-
-- `GET /health`: { "status": "ok" } (process health, not video readiness)
-- `GET /api/player`: current JSON snapshot: `state`, `source`, `position`, `duration`, optional `buffer_percent` and `buffer_seconds` (null when unknown), and optional `error`
-- `POST /api/player/play`: JSON `{"source":"https://www.youtube.com/watch?v=..."}` or an allowed absolute local file path; replaces an active video by default, or include `"replace":false` to reject when busy
-- `POST /api/player/stop`: gracefully terminate the current process
-- `POST /api/player/pause`, `POST /api/player/resume`: MPV JSON IPC pause control
-- `POST /api/player/seek`: JSON `{"position":42.0}`, absolute seconds
-
-One active process only; replacement terminates the previous MPV child, waits for it to exit, then launches the new one. `replace:false` preserves HTTP 409 when busy. If the old process does not exit within five seconds, the controller returns HTTP 503 instead of starting an overlapping player. Invalid replacement sources leave the existing player untouched. No queuing, playlists or playlists-on-reboot. Invalid source/IPC commands return JSON errors. HTTP 200 means the action was accepted, **not** that MPV decoded a frame.
-
-To test over an SSH local port forward, run `ssh -L 8081:127.0.0.1:8081 admin@html-display` on the client and:
+With the configuration checked out at `/etc/nixos/html_dispay`, rebuild and
+inspect the service:
 
 ```sh
+cd /etc/nixos/html_dispay
+git pull
+sudo nixos-rebuild build
+sudo nixos-rebuild switch
+systemctl status html-display-mpv-controller --no-pager
+journalctl -u html-display-mpv-controller -n 80 --no-pager
 curl -s http://127.0.0.1:8081/health
+```
+
+The unit is `html-display-mpv-controller.service`, runs as `display`, starts
+with systemd, sets the Wayland/Intel VA-API environment and a PATH containing
+`yt-dlp`, `deno` and `ffmpeg`. MPV is terminated when the controller stops;
+systemd also owns the service cgroup. Video playback does not resume
+automatically after a reboot.
+
+The default HTTP bind is **loopback-only**. For a trusted LAN, explicitly set
+`services.htmlDisplayMPV.httpListen = "0.0.0.0:8081";` and permit TCP port
+8081 in the NixOS firewall *in addition to* port 8080. This exposes the
+**entire unauthenticated MPV API**; use a trusted network or an authenticated
+proxy. To keep loopback binding, access it from another machine using:
+
+```sh
+ssh -L 8081:127.0.0.1:8081 admin@html-display
+```
+
+## Web interface
+
+Open `http://127.0.0.1:8081/` (or `http://html-display:8081/` if explicitly
+LAN-enabled). The embedded web page has a video URL input, Play and Stop
+buttons, current state, and error messages. It is served from the controller
+itself, with no extra server or frontend dependencies. **After PR #33, submitting
+a URL replaces any currently playing video**; no separate Stop is needed.
+The form accepts HTTP/HTTPS URLs (local files are available through the API).
+
+## REST API
+
+| Method | Endpoint | Operation |
+| --- | --- | --- |
+| GET | `/health` | Process health: `{"status":"ok"}` |
+| GET | `/api/player` | Playback state and media/cache information |
+| POST | `/api/player/play` | Start video or replace existing one by default |
+| POST | `/api/player/pause` | Pause |
+| POST | `/api/player/resume` | Resume |
+| POST | `/api/player/seek` | Seek to absolute position |
+| POST | `/api/player/stop` | Stop playback |
+
+Example commands:
+
+```sh
 curl -s -X POST http://127.0.0.1:8081/api/player/play \
   -H 'Content-Type: application/json' \
   -d '{"source":"https://www.youtube.com/watch?v=nfsEFdA76mQ"}'
 curl -s http://127.0.0.1:8081/api/player
-# Optional: refuse a second play request instead of replacing the active video:
-curl -s -X POST http://127.0.0.1:8081/api/player/play \
-  -H 'Content-Type: application/json' \
-  -d '{"source":"https://example.com/other.mp4","replace":false}'
 curl -s -X POST http://127.0.0.1:8081/api/player/pause
 curl -s -X POST http://127.0.0.1:8081/api/player/resume
+curl -s -X POST http://127.0.0.1:8081/api/player/seek \
+  -H 'Content-Type: application/json' \
+  -d '{"position":60}'
 curl -s -X POST http://127.0.0.1:8081/api/player/stop
 ```
 
-## MQTT
+### Replacing an active video (PR #33)
 
-The daemon connects to the existing broker (same assumption as `html-display-tv`) and publishes retained state:
+On `POST /api/player/play` the optional Boolean field `replace` defaults to
+`true`. A new valid source causes the old MPV process to stop; the controller
+waits for it to exit **before** starting the replacement. The same default
+applies to the website and the MQTT `source/set` command.
 
-| Topic | Meaning |
+To **refuse** a new video while another is active:
+
+```sh
+curl -i -X POST http://127.0.0.1:8081/api/player/play \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"https://example.com/other.mp4","replace":false}'
+```
+
+When busy this returns **HTTP 409**, without stopping the existing video.
+Invalid replacement sources also leave playback untouched. If the old process
+doesn't exit within five seconds, replacement returns **HTTP 503** rather than
+starting an overlapping MPV. Concurrent play/replace/stop operations are
+serialized. There is still no playlist or queue.
+
+### Status and failures
+
+`GET /api/player` returns a JSON snapshot with `state`, `source`,
+`position` and `duration` (seconds), nullable `buffer_percent` and
+`buffer_seconds`, and an optional `error`.
+
+States: `idle`, `starting`, `playing`, `paused`, `buffering`,
+`stopping`, `error`. These are sampled about once per second; brief buffering
+may not be visible. `buffer_percent` means cache refill progress rather than
+fraction of the entire video downloaded, and buffered seconds may be unknown.
+
+A nonzero MPV exit retains the attempted source and last playback information
+with an error for diagnostics. If the JSON IPC socket doesn't become available
+within 15 seconds, the controller terminates the process and records a timeout.
+This tests IPC readiness, **not** network/download readiness. A clean MPV exit
+after a failed media load is not always distinguishable from normal EOF.
+
+Local media requests require absolute paths to regular files within configured
+`localRoots` (symlinks are resolved). URL requests must be HTTP(S) and must not
+contain embedded credentials. URL **destinations** are not allowlisted: do not
+expose playback submission to untrusted users. A 200 response confirms request
+acceptance, not that a video frame was rendered.
+
+## MQTT and Home Assistant
+
+The daemon connects to the existing MQTT broker using TCP MQTT 3.1.1/QoS 0,
+without broker authentication or TLS. Published statuses are retained:
+
+| Topic | Value |
 | --- | --- |
-| `html-display/mpv/playback/state` | `idle`, `starting`, `playing`, `paused`, `buffering`, `stopping`, `error` |
-| `html-display/mpv/source/state` | Original HTTP(S) URL or resolved permitted path, empty on exit |
+| `html-display/mpv/playback/state` | Playback state listed above |
+| `html-display/mpv/source/state` | Current or last failed URL/path |
 | `html-display/mpv/position/state` | Seconds |
 | `html-display/mpv/duration/state` | Seconds |
-| `html-display/mpv/buffer/state` | Cache refill progress 0–100%, empty when unavailable |
-| `html-display/mpv/buffer_seconds/state` | Estimated seconds in MPV demuxer cache, empty when unavailable |
-| `html-display/mpv/error/state` | Last MPV startup/exit error, empty for healthy playback or after stop |
-| `html-display/mpv/availability` | `online` or `offline` (Last Will) |
+| `html-display/mpv/buffer/state` | Refill percentage or empty if unknown |
+| `html-display/mpv/buffer_seconds/state` | Approximate seconds or empty |
+| `html-display/mpv/error/state` | Last error, or empty |
+| `html-display/mpv/availability` | Online/offline (MQTT Last Will) |
 
-Commands are non-retained and fire-and-forget:
+Command topics (publish non-retained messages):
 
 | Topic | Payload |
 | --- | --- |
-| `html-display/mpv/source/set` | URL or permitted absolute file path, starts playback |
-| `html-display/mpv/playback/set` | `pause`, `resume` (or `play` to resume), `stop` |
-| `html-display/mpv/seek/set` | Absolute seconds as a number |
+| `html-display/mpv/source/set` | URL or allowed local path; replaces current item by default (PR #33) |
+| `html-display/mpv/playback/set` | `pause`, `resume`, `play` (resume), `stop` |
+| `html-display/mpv/seek/set` | Absolute position in seconds |
 
-Home Assistant MQTT Discovery publishes playback/source/position/duration/cache sensors and a video-active binary sensor. Home Assistant's built-in MQTT integration cannot discover a native `media_player` entity; see [the built-in template media-player example](home-assistant-mpv.md) to create one using the existing MQTT topics and no custom integration. The binary sensor remains ON while `starting`, `playing`, `paused`, `buffering`, or `stopping`, so ambient-light automation can override the backlight while video occupies the display. Home Assistant owns all brightness changes.
+MQTT Discovery creates playback/source/position/duration/cache/error sensors
+and the `video_active` binary sensor. `video_active` remains on throughout
+`starting`, `playing`, `paused`, `buffering` and `stopping`, suitable
+for a Home Assistant brightness override. The controller does **not** modify
+TV brightness. For a Home Assistant media-player entity, see the
+[Template media-player guide](home-assistant-mpv.md); native MQTT media-player
+discovery is not supported by the built-in MQTT integration.
 
-The controller publishes its initial idle state after connecting/reconnecting and when the player changes state. Retained MQTT statuses do not start or restore a player after reboot; availability marks old data unavailable after an unclean exit.
+## MPV options and sound
 
-## Playback failure handling
+NixOS `services.htmlDisplayMPV.mpvOptions` controls fullscreen, renderer,
+VA-API hardware decode, 1080p YouTube format, cache policy and initial MPV
+volume (`--volume=60` at the time of writing). Adjust these with the NixOS
+configuration; arbitrary MPV options cannot be supplied per REST request.
 
-If MPV exits with a nonzero status, the controller reports `error` and retains the last attempted source and observed position/duration so the failure can be investigated via `GET /api/player` and the retained MQTT `error/state` diagnostic sensor. A successful new play request replaces the previous failure; stopping playback clears the status. If MPV never opens its JSON IPC socket, the controller terminates it after 15 seconds and records the timeout. This timeout is for establishing **IPC**, not a fixed deadline for downloading or buffering media.
+The `html-display-mpv` wrapper fixes `PULSE_PROP=media.role=Takeover`,
+`--ao=pulse` and `--audio-device=pulse/html-display-takeover`.
+WirePlumber roles have priorities **External 10** (Squeezelite),
+**Browser 20** (Chromium), and **Takeover 30** (MPV). During MPV audio
+playback the lower-priority streams become inaudible, without stopping their
+players; Squeezelite becomes audible again after the video ends. This was
+verified on the N100. Audio-only MPV without fullscreen is not an implemented
+controller mode.
 
-The controller is still a single-player process supervisor. During systemd shutdown it terminates MPV and waits for its process to exit; systemd also owns the service cgroup to catch leftover descendants. Separately validate restart behavior on the N100. A zero-exit MPV attempt without valid media cannot always be distinguished from successful completion without additional playback event tracking.
+## Validation remaining
 
-## Buffering visibility
+- Confirm PR #33 replacement and `replace:false` on the N100 after deployment.
+- Confirm normal playing/paused/idle MQTT transitions and cache metrics continue
+  to work after the upgrade.
+- Re-test failed URL behavior, restart while video plays, browser-audio
+  suppression, Sway restart and MQTT broker reconnection; these are not all
+  confirmed on the appliance.
+- Investigate MPV startup underrun or dropped-frame reports only if observable
+  playback issues occur.
 
-MPV's `paused-for-cache` property distinguishes automatic cache stalls from a user pause. The controller reports `buffering` before `paused` when both flags are true. Polling is once per second, so brief cache stalls may not be observed.
-
-MPV's `cache-buffering-state` measures progress towards resuming from a cache stall; it is **not** the percentage of the whole video downloaded. `demuxer-cache-duration` is a rough estimate in seconds that MPV warns can be unreliable or unavailable. When a metric is missing or invalid, REST returns `null` and its retained MQTT state is published as an empty string so the HA sensor becomes unknown rather than reporting zero. Both metrics clear after MPV exits.
-
-These additions do not change the MPV command-line options, cache policy, or the three-level audio priorities.
-
-## MPV options and audio
-
-The wrapper fixes only audio routing: `PULSE_PROP=media.role=Takeover`, `--ao=pulse`, and `--audio-device=pulse/html-display-takeover`. The service's `mpvOptions` NixOS list controls rendering, hardware decoding, quality, caching and fullscreen. Defaults reflect the successful N100 tests, **not** a permanent performance contract. The controller adds `--no-config --keep-open=no --idle=no`, one per-process JSON IPC socket and a single media source. It does not currently accept arbitrary playback flags through HTTP/MQTT.
-
-## Validation checklist
-
-1. Run `go test ./...` from `config/nixos/modules/html-display-mpv-src` and `sudo nixos-rebuild build`; check Nix evaluation before activation.
-2. Enable the module; check `systemctl status html-display-mpv-controller` and `journalctl -u html-display-mpv-controller -f`.
-3. Verify REST commands and MQTT state transitions on a permitted test video. Start another item and confirm replacement; specify `replace:false` and check HTTP 409.
-4. Confirm MPV appears fullscreen over Chromium, with video/audio rendering and return to the same browser page at EOF and stop.
-5. Play Music Assistant/Squeezelite and Chromium audio. Confirm MPV overrides both, then each recovers after playback.
-6. Verify pause/resume, seek and broker restart; test invalid URLs/files.
-7. Check behaviour if Sway is restarted, the MPV process crashes, or the daemon is stopped/restarted while playing. In particular, make sure no orphan MPV window remains.
-8. Assess reported dropped frames and the startup PulseAudio underrun before choosing final performance defaults.
-
-See [audio architecture](audio.md) and [MPV design](mpv-takeover-concept.md).
+For architecture and historical context, see [audio](audio.md) and the
+[original MPV takeover proposal](mpv-takeover-concept.md).
