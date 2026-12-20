@@ -80,14 +80,11 @@ func (c *Controller) PlayWithReplace(source string,replace bool)(State,error){
  defer c.operationMu.Unlock()
  c.mu.Lock()
  active:=c.cmd!=nil
+ done:=c.done
  c.mu.Unlock()
  if active {
   if !replace{return c.Snapshot(),ErrBusy}
   if err:=c.stopLocked();err!=nil{return c.Snapshot(),err}
-  c.mu.Lock()
-  done:=c.done
-  c.mu.Unlock()
-  if done==nil{return c.Snapshot(),ErrReplaceTimeout}
   select{
   case <-done:
   case <-time.After(5*time.Second):
