@@ -29,6 +29,8 @@ type State struct {
 }
 type Controller struct {
  mu sync.Mutex
+ operationMu sync.Mutex // serialize play, replace, stop and shutdown
+ done chan struct{} // closed after the current child is reaped
  state State
  cmd *exec.Cmd
  socket string
@@ -63,8 +65,35 @@ func (c *Controller) validateSource(source string)(string,error){
  return "",fmt.Errorf("local file is outside allowed roots")
 }
 var ErrBusy=errors.New("player is already active")
+var ErrReplaceTimeout=errors.New("previous player did not stop in time")
+
+// Play replaces an existing video by default, including one that is paused or starting.
 func (c *Controller) Play(source string) (State,error) {
+ return c.PlayWithReplace(source,true)
+}
+
+// PlayWithReplace validates the new source before touching the current video.
+// Requests are serialized so two concurrent replacements cannot overlap processes.
+func (c *Controller) PlayWithReplace(source string,replace bool)(State,error){
  source,err:=c.validateSource(source);if err!=nil{return c.Snapshot(),err}
+ c.operationMu.Lock()
+ defer c.operationMu.Unlock()
+ c.mu.Lock()
+ active:=c.cmd!=nil
+ c.mu.Unlock()
+ if active {
+  if !replace{return c.Snapshot(),ErrBusy}
+  if err:=c.stopLocked();err!=nil{return c.Snapshot(),err}
+  c.mu.Lock()
+  done:=c.done
+  c.mu.Unlock()
+  if done==nil{return c.Snapshot(),ErrReplaceTimeout}
+  select{
+  case <-done:
+  case <-time.After(5*time.Second):
+   return c.Snapshot(),ErrReplaceTimeout
+  }
+ }
  c.mu.Lock()
  if c.cmd!=nil{state:=c.state;c.mu.Unlock();return state,ErrBusy}
  dir,err:=os.MkdirTemp("","html-display-mpv-")
@@ -78,7 +107,7 @@ func (c *Controller) Play(source string) (State,error) {
  cmd.Env=displayEnv()
  if err=cmd.Start();err!=nil{os.RemoveAll(dir);c.mu.Unlock();return State{},err}
  c.generation++;gen:=c.generation
- c.cmd=cmd;c.socket=socket
+ c.cmd=cmd;c.socket=socket;c.done=make(chan struct{})
  c.state=State{State:"starting",Source:source}
  c.publishLocked();s:=c.state;c.mu.Unlock()
  go c.watch(gen,cmd,dir)
@@ -106,6 +135,7 @@ func (c *Controller) watch(gen uint64,cmd *exec.Cmd,dir string){
  if gen!=c.generation{return}
  stopped:=c.state.State=="stopping"
  c.cmd=nil;c.socket=""
+ if c.done!=nil{close(c.done);c.done=nil}
  switch {
  case stopped:
   c.state=State{State:"idle"}
@@ -211,6 +241,11 @@ func(c *Controller) Seek(position float64)error{
  return c.command("seek",position,"absolute")
 }
 func(c *Controller) Stop()error{
+ c.operationMu.Lock()
+ defer c.operationMu.Unlock()
+ return c.stopLocked()
+}
+func(c *Controller) stopLocked()error{
  c.mu.Lock()
  if c.cmd==nil{c.mu.Unlock();return nil}
  cmd:=c.cmd
@@ -223,7 +258,9 @@ func(c *Controller) Stop()error{
  return nil
 }
 func(c *Controller) Close(){
- _=c.Stop()
+ c.operationMu.Lock()
+ defer c.operationMu.Unlock()
+ _=c.stopLocked()
  // Do not let the daemon exit while an orphan player still owns fullscreen.
  deadline:=time.Now().Add(4*time.Second)
  for time.Now().Before(deadline){
