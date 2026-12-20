@@ -24,7 +24,7 @@ class HttpPosterTest {
             assertEquals("POST", request!!.method)
             assertEquals("/play", request.path)
             assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
-            assertEquals("{\"url\":\"https://youtu.be/abc123?a=1&b=2\"}", request.body.readUtf8())
+            assertEquals("{\"source\":\"https://youtu.be/abc123?a=1&b=2\"}", request.body.readUtf8())
         } finally {
             server.shutdown()
         }
@@ -43,7 +43,12 @@ class HttpPosterTest {
         }
     }
 
+    @Test fun supportsOtherPayloadFieldNames() {
+        assertEquals("{\"url\":\"https://example.com\"}",
+            HttpPoster.jsonBody("https://example.com", "url"))
+    }
+
     @Test fun escapesJson() {
-        assertEquals("{\"url\":\"a\\\"b\\\\c\\n\"}", HttpPoster.jsonBody("a\"b\\c\n"))
+        assertEquals("{\"source\":\"a\\\"b\\\\c\\n\"}", HttpPoster.jsonBody("a\"b\\c\n"))
     }
 }
