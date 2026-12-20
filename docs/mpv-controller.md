@@ -27,18 +27,18 @@ The HTTP listener is **loopback-only by default**. For remote LAN clients, expli
 
 Open `http://127.0.0.1:8081/` (or use the SSH tunnel described below). The controller serves a small responsive page containing a video URL field, Play and Stop buttons, and current playback status. It uses the same REST endpoints as other clients. No additional package, web server, or front-end build is needed.
 
-For access from a trusted LAN, explicitly configure `services.htmlDisplayMPV.httpListen = "0.0.0.0:8081";` and add port 8081 to the existing NixOS firewall allowed TCP ports (retain port 8080). Then open `http://html-display:8081/` using the device's resolvable hostname or IP. This exposes the **entire unauthenticated MPV REST API**, not just the form; only do this on an appropriately restricted network. The default remains loopback-only. The form does not replace an active video automatically; stop it first.
+For access from a trusted LAN, explicitly configure `services.htmlDisplayMPV.httpListen = "0.0.0.0:8081";` and add port 8081 to the existing NixOS firewall allowed TCP ports (retain port 8080). Then open `http://html-display:8081/` using the device's resolvable hostname or IP. This exposes the **entire unauthenticated MPV REST API**, not just the form; only do this on an appropriately restricted network. The default remains loopback-only. The form replaces the active video automatically when a new URL is submitted; Stop remains available.
 
 ## HTTP API
 
 - `GET /health`: { "status": "ok" } (process health, not video readiness)
 - `GET /api/player`: current JSON snapshot: `state`, `source`, `position`, `duration`, optional `buffer_percent` and `buffer_seconds` (null when unknown), and optional `error`
-- `POST /api/player/play`: JSON `{"source":"https://www.youtube.com/watch?v=..."}` or an allowed absolute local file path; starts a new MPV process and returns immediately
+- `POST /api/player/play`: JSON `{"source":"https://www.youtube.com/watch?v=..."}` or an allowed absolute local file path; replaces an active video by default, or include `"replace":false` to reject when busy
 - `POST /api/player/stop`: gracefully terminate the current process
 - `POST /api/player/pause`, `POST /api/player/resume`: MPV JSON IPC pause control
 - `POST /api/player/seek`: JSON `{"position":42.0}`, absolute seconds
 
-One active process only; a second play request returns HTTP 409. No replacing, queuing, playlists or playlists-on-reboot. Invalid source/IPC commands return JSON errors. HTTP 200 means the action was accepted, **not** that MPV decoded a frame.
+One active process only; replacement terminates the previous MPV child, waits for it to exit, then launches the new one. `replace:false` preserves HTTP 409 when busy. If the old process does not exit within five seconds, the controller returns HTTP 503 instead of starting an overlapping player. Invalid replacement sources leave the existing player untouched. No queuing, playlists or playlists-on-reboot. Invalid source/IPC commands return JSON errors. HTTP 200 means the action was accepted, **not** that MPV decoded a frame.
 
 To test over an SSH local port forward, run `ssh -L 8081:127.0.0.1:8081 admin@html-display` on the client and:
 
@@ -48,6 +48,10 @@ curl -s -X POST http://127.0.0.1:8081/api/player/play \
   -H 'Content-Type: application/json' \
   -d '{"source":"https://www.youtube.com/watch?v=nfsEFdA76mQ"}'
 curl -s http://127.0.0.1:8081/api/player
+# Optional: refuse a second play request instead of replacing the active video:
+curl -s -X POST http://127.0.0.1:8081/api/player/play \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"https://example.com/other.mp4","replace":false}'
 curl -s -X POST http://127.0.0.1:8081/api/player/pause
 curl -s -X POST http://127.0.0.1:8081/api/player/resume
 curl -s -X POST http://127.0.0.1:8081/api/player/stop
@@ -102,7 +106,7 @@ The wrapper fixes only audio routing: `PULSE_PROP=media.role=Takeover`, `--ao=pu
 
 1. Run `go test ./...` from `config/nixos/modules/html-display-mpv-src` and `sudo nixos-rebuild build`; check Nix evaluation before activation.
 2. Enable the module; check `systemctl status html-display-mpv-controller` and `journalctl -u html-display-mpv-controller -f`.
-3. Verify REST commands and MQTT state transitions on a permitted test video. Start a second item and check HTTP 409.
+3. Verify REST commands and MQTT state transitions on a permitted test video. Start another item and confirm replacement; specify `replace:false` and check HTTP 409.
 4. Confirm MPV appears fullscreen over Chromium, with video/audio rendering and return to the same browser page at EOF and stop.
 5. Play Music Assistant/Squeezelite and Chromium audio. Confirm MPV overrides both, then each recovers after playback.
 6. Verify pause/resume, seek and broker restart; test invalid URLs/files.
