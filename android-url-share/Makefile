@@ -36,13 +36,13 @@ help:
 # Gradle 8.9 cannot start under Java 25. Check the JVM that Gradle will use.
 # The Android Gradle Plugin 8.7.3 build is tested with JDK 17.
 check-java:
-	@version_line=$("$(JAVA)" -version 2>&1 | head -n 1); \\
-	major=$(printf '%s\\n' "$version_line" | sed -nE 's/.*version "?([0-9]+).*/\\1/p'); \\
-	if [ "$major" != "17" ]; then \\
-	  echo "Android build requires Java 17; detected: $version_line" >&2; \\
-	  echo "Fedora: sudo dnf install java-17-openjdk-devel" >&2; \\
-	  echo "Then: JAVA_HOME=/usr/lib/jvm/java-17-openjdk make check" >&2; \\
-	  exit 1; \\
+	@version_line=$$("$(JAVA)" -version 2>&1 | head -n 1); \
+	major=$$(printf '%s\n' "$$version_line" | sed -nE 's/.*version "?([0-9]+).*/\1/p'); \
+	if [ "$$major" != "17" ]; then \
+	  echo "Android build requires Java 17; detected: $$version_line" >&2; \
+	  echo "Fedora: sudo dnf install java-17-openjdk-devel" >&2; \
+	  echo "Then: JAVA_HOME=/usr/lib/jvm/java-17-openjdk make check" >&2; \
+	  exit 1; \
 	fi
 
 $(GRADLE):
