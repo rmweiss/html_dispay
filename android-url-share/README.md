@@ -1,216 +1,110 @@
-# Android URL Share Forwarder — first variant: Share to MPV
+# Android MPV remote and URL share
 
-Small native Kotlin Android app. From YouTube on your phone, choose
-**Share → Share to MPV**. The app forwards the HTTP(S) link in a JSON POST to
-a configured endpoint. It does not interpret YouTube links, play media, or
-know what the receiving service does.
+Small native Kotlin app for the independent HTML Display MPV controller.
+Launching **Share to MPV** normally displays a remote control. Using Android
+**Share → Share to MPV** forwards the shared video URL immediately and closes
+on success, preserving the existing one-tap workflow.
 
-**Status:** source and unit tests added. No APK build or device test performed
-in this environment. The MPV endpoint was confirmed using a working curl example:
-`POST /api/player/play` with JSON field `source`.
+## Setup
 
-## Using it
+1. Build and install the APK from app/build/outputs/apk/debug/app-debug.apk.
+2. Launch Share to MPV, open **Settings**, enter the base address
+   **http://html-display:8081** (or the display's LAN IP address) and save.
+   Do not include /api/player/play.
+3. Use Play/Pause, Stop, −10s, +10s or drag the seek bar while a video plays.
+   The app shows the source, state, position, duration and available buffering
+   information. Seek requires a known duration.
+4. Share a YouTube link using Android's Share menu. With a server configured,
+   the video is sent automatically. On HTTP 2xx the app closes; failures show
+   an error and enable retry.
 
-1. Build and install the debug APK (below).
-2. Open **Share to MPV** from the Android launcher.
-3. Enter the complete local endpoint, for example
-   `http://html-display:8081/api/player/play` (replace hostname with the LAN IP if needed),
-   then tap **Save endpoint**.
-4. In YouTube choose Share, then **Share to MPV**.
-5. The app sends `POST` with `Content-Type: application/json; charset=utf-8`
-   and body `{"source":"https://youtu.be/abc123"}`.
-6. HTTP 2xx closes the app; errors remain visible with a retry button.
+Previous versions saved a full endpoint ending in /api/player/play.
+The new app migrates that preference to the server base address automatically.
+The remote polls GET /api/player about once a second only while it is visible.
+Status polling recovers after transient connectivity failures. No MQTT client
+or Android background service is added.
 
-The phone must reach the endpoint over the LAN. There is no discovery,
-account, background service or Android file permission. Cleartext HTTP is
-allowed so local NixOS services can be called; communication is unencrypted.
-The app does *not* enforce a private-address allowlist: enter only a trusted
-local address, and never expose unauthenticated APIs to the Internet.
+### Controller endpoints
 
-## Build and test
+| Purpose | Method and endpoint | JSON body |
+| --- | --- | --- |
+| Status | GET /api/player | none |
+| New video (replaces current) | POST /api/player/play | {"source":"https://..."} |
+| Pause | POST /api/player/pause | none |
+| Resume | POST /api/player/resume | none |
+| Stop | POST /api/player/stop | none |
+| Seek | POST /api/player/seek | {"position":42.0} |
 
-From this directory on Fedora/Linux, with **Java 17** and **Android SDK 35**
-installed (Android Studio can install the SDK). On Fedora, install Java 17
-alongside newer Java releases with Fedora's Temurin repository:
+An accepted request is not proof MPV decoded a frame. Status can be idle,
+starting, playing, paused, buffering, stopping or error. Refer to
+[MPV controller documentation](../docs/mpv-controller.md).
 
-```sh
-sudo dnf install adoptium-temurin-java-repository
-sudo dnf install temurin-17-jdk
-```
-To select it for just this project's build:
+**Volume is not included.** The existing PipeWire HDMI master volume belongs
+to html-display-server and is controlled through MQTT/Home Assistant. This
+Android remote uses only the MPV HTTP API on port 8081; it does not affect
+the shared volume, WirePlumber priorities, Bluetooth, or Squeezelite.
 
-```sh
-JAVA_HOME=/usr/lib/jvm/temurin-17-jdk make check
-```
+## Build on Fedora
 
-Confirm the JDK path with `rpm -ql temurin-17-jdk | grep '/bin/java so a Java 25
-installation produces an actionable message instead of Gradle's cryptic
-`25.0.5` failure. This does not change your system-wide Java default.
+Requires Java 17, Android SDK 35, make, curl, unzip, sha256sum.
+On Fedora 45, enable the Adoptium repository for JDK 17:
 
-Other available commands:
+    sudo dnf install adoptium-temurin-java-repository
+    sudo dnf config-manager setopt adoptium-temurin-java-repository.enabled=1
+    sudo dnf --refresh install temurin-17-jdk
+    rpm -ql temurin-17-jdk | grep '/bin/java$'
 
-```sh
-make help     # List available commands
-make check    # Run unit tests and build the debug APK
-make test     # Run unit tests only
-make apk      # Build APK only
-```
+Select the Java 17 JDK without changing the system default (adjust its path
+to match the RPM output):
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Install
-`make`, `curl`, `unzip`, and `sha256sum` if they are missing. The
-Makefile downloads **Gradle 8.9** once, verifies its official SHA-256 checksum,
-and caches it under `.gradle-local/`. You **do not need Fedora's system
-Gradle package**, which may be a newer, incompatible release.
+    JAVA_HOME=/usr/lib/jvm/temurin-17-jdk make check
 
-To generate the standard Gradle Wrapper files, run `make wrapper`. After
-that, use `./gradlew :app:testDebugUnitTest` or `./gradlew :app:assembleDebug`
-instead of the system `gradle` command. To use Android Studio, open this
-`android-url-share` directory; use the Gradle wrapper as the project
-distribution once it has been generated.
+Commands from the android-url-share directory:
 
-The build uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Java 17,
-JUnit 4.13.2, and test-only MockWebServer 4.12.0.
+    make help            # Show commands
+    make test            # JVM tests
+    make apk             # Build debug APK
+    make check           # Test and build
+    make gradle-version  # Pinned Gradle version
+    make wrapper         # Optional standard Gradle wrapper
+    adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-## A code tour for Python developers
+The Makefile downloads checksum-verified Gradle 8.9 into .gradle-local.
+Fedora's system Gradle is not required. This project uses AGP 8.7.3,
+Kotlin 2.0.21, Java 17, JUnit 4.13.2 and test-only MockWebServer 4.12.0
+and org.json. No emulator is required for JVM tests.
 
-| Android/Kotlin term | A useful analogy |
-|---|---|
-| `MainActivity` | The app window and its event handlers |
-| `onCreate` | Callback triggered when the window is created |
-| `Intent.ACTION_SEND` | A message delivered from another Android app |
-| `Intent.EXTRA_TEXT` | The message payload |
-| `AndroidManifest.xml` | OS registration, entrypoints, permissions |
-| `SharedPreferences` | Persistent key/value configuration |
-| `worker.execute { ... }` | Blocking I/O outside the UI event loop |
-| `runOnUiThread { ... }` | Callback to update widgets in the UI thread |
-| `object ShareUrl` | A singleton utility module |
-| `HttpURLConnection` | Standard-library HTTP, similar to `urllib` |
-| `build.gradle.kts` | Build dependencies and application metadata |
+## Developer guide
 
-**Program flow:** Android reads the manifest's `SEND text/plain` intent filter
-and offers this app in its Share menu. On selection, Android creates the
-`MainActivity` and gives it the shared text. `ShareUrl.extract` extracts an
-HTTP(S) URL without any YouTube-specific logic. The saved endpoint is loaded
-from `SharedPreferences`. `HttpPoster.send` performs the POST in a worker
-thread, because Android forbids network I/O on its UI thread. On success,
-the activity closes; on failure, it shows the error and lets you retry.
+| File | Responsibility |
+| --- | --- |
+| MainActivity.kt | Remote and share screens, lifecycle-aware polling, UI commands |
+| MpvClient.kt | REST status and transport control, JSON decoding, HTTP errors |
+| ServerAddress.kt | Validate host address and migrate saved endpoint |
+| HttpPoster.kt | Existing POST helper for shared URL |
+| ShareUrl.kt | Extract HTTP(S) URL from shared text |
+| AndroidManifest.xml | Launcher/share registration and network permission |
+| src/test | JVM tests for URL parsing, HTTP requests, status, commands |
 
-Launching the app normally opens the *same* Activity to configure the
-destination. The UI is constructed directly in Kotlin rather than in an XML
-layout; there are no Compose, Retrofit, dependency injection, databases, or
-background services. HTTP 2xx means the receiver accepted the command,
-**not** that the video was actually played.
+The UI uses standard Android widgets, not Compose. Networking is performed
+on a background executor and UI updates on the Android main thread.
+No production networking dependencies have been added.
 
-### File map
+### Manual tests
 
-- `AndroidManifest.xml`: network permission and Share menu registration.
-- `MainActivity.kt`: UI, saving settings, share handling and retry.
-- `ShareUrl.kt`: pure Kotlin URL extraction/validation.
-- `HttpPoster.kt`: plain JVM HTTP POST with JSON encoding.
-- `src/test/`: JVM tests for parsing, endpoint validation, JSON escaping,
-  actual HTTP method/body and non-2xx responses.
+1. Launch when MPV is idle; controls should be disabled.
+2. Start video elsewhere; ensure remote status updates, then pause, resume,
+   seek with ±10s and slider, and stop.
+3. Share a YouTube URL and confirm playback starts or replaces the existing
+   video and the share screen closes. Check retry when Wi-Fi is disconnected.
+4. Upgrade over the old APK and confirm saved address migration.
+5. Background the remote; it should stop polling. Resume to refresh state.
+6. Confirm Bluetooth, Squeezelite and HDMI volume behavior remain unchanged.
 
-### Testing
+**Security:** Port 8081 serves an unauthenticated controller API. Restrict
+access to a trusted LAN; never expose it publicly. Android allows cleartext
+HTTP for the local service. Avoid credential-bearing URLs.
 
-The `testDebugUnitTest` task runs JVM unit tests without an Android emulator.
-The HTTP tests use the test-only OkHttp MockWebServer library to start an ephemeral
-loopback server and inspect the request. No production networking library is added.
-For a manual test on a phone: share a YouTube watch URL and a `youtu.be` URL;
-verify the controller receives exactly one request; disable Wi-Fi to check
-failure reporting; change the endpoint and retry; restart the app to verify
-settings persistence.
-
-### Extending to a Browser variant
-
-Reuse the same sources with a second `applicationId` and display label, and
-configure the documented browser endpoint:
-`http://html-display:8080/api/display/url`.
-Both variants can send identical JSON bodies. Android requires *different*
-application IDs if the two APKs should be installed simultaneously.
-`;
-adjust `JAVA_HOME` if necessary. The Makefile checks the Java version before running Gradle, so a Java 25
-installation produces an actionable message instead of Gradle's cryptic
-`25.0.5` failure. This does not change your system-wide Java default.
-
-Other available commands:
-
-```sh
-make help     # List available commands
-make check    # Run unit tests and build the debug APK
-make test     # Run unit tests only
-make apk      # Build APK only
-```
-
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Install
-`make`, `curl`, `unzip`, and `sha256sum` if they are missing. The
-Makefile downloads **Gradle 8.9** once, verifies its official SHA-256 checksum,
-and caches it under `.gradle-local/`. You **do not need Fedora's system
-Gradle package**, which may be a newer, incompatible release.
-
-To generate the standard Gradle Wrapper files, run `make wrapper`. After
-that, use `./gradlew :app:testDebugUnitTest` or `./gradlew :app:assembleDebug`
-instead of the system `gradle` command. To use Android Studio, open this
-`android-url-share` directory; use the Gradle wrapper as the project
-distribution once it has been generated.
-
-The build uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Java 17,
-JUnit 4.13.2, and test-only MockWebServer 4.12.0.
-
-## A code tour for Python developers
-
-| Android/Kotlin term | A useful analogy |
-|---|---|
-| `MainActivity` | The app window and its event handlers |
-| `onCreate` | Callback triggered when the window is created |
-| `Intent.ACTION_SEND` | A message delivered from another Android app |
-| `Intent.EXTRA_TEXT` | The message payload |
-| `AndroidManifest.xml` | OS registration, entrypoints, permissions |
-| `SharedPreferences` | Persistent key/value configuration |
-| `worker.execute { ... }` | Blocking I/O outside the UI event loop |
-| `runOnUiThread { ... }` | Callback to update widgets in the UI thread |
-| `object ShareUrl` | A singleton utility module |
-| `HttpURLConnection` | Standard-library HTTP, similar to `urllib` |
-| `build.gradle.kts` | Build dependencies and application metadata |
-
-**Program flow:** Android reads the manifest's `SEND text/plain` intent filter
-and offers this app in its Share menu. On selection, Android creates the
-`MainActivity` and gives it the shared text. `ShareUrl.extract` extracts an
-HTTP(S) URL without any YouTube-specific logic. The saved endpoint is loaded
-from `SharedPreferences`. `HttpPoster.send` performs the POST in a worker
-thread, because Android forbids network I/O on its UI thread. On success,
-the activity closes; on failure, it shows the error and lets you retry.
-
-Launching the app normally opens the *same* Activity to configure the
-destination. The UI is constructed directly in Kotlin rather than in an XML
-layout; there are no Compose, Retrofit, dependency injection, databases, or
-background services. HTTP 2xx means the receiver accepted the command,
-**not** that the video was actually played. The first MPV variant sends
-`{"source":"..."}`. `HttpPoster.jsonBody(url, field = "url")` allows future
-variants to use a different JSON key without duplicating escaping logic.
-
-### File map
-
-- `AndroidManifest.xml`: network permission and Share menu registration.
-- `MainActivity.kt`: UI, saving settings, share handling and retry.
-- `ShareUrl.kt`: pure Kotlin URL extraction/validation.
-- `HttpPoster.kt`: plain JVM HTTP POST with JSON encoding.
-- `src/test/`: JVM tests for parsing, endpoint validation, JSON escaping,
-  actual HTTP method/body and non-2xx responses.
-
-### Testing
-
-The `testDebugUnitTest` task runs JVM unit tests without an Android emulator.
-The HTTP tests use the test-only OkHttp MockWebServer library to start an ephemeral
-loopback server and inspect the request. No production networking library is added.
-For a manual test on a phone: share a YouTube watch URL and a `youtu.be` URL;
-verify the controller receives exactly one request; disable Wi-Fi to check
-failure reporting; change the endpoint and retry; restart the app to verify
-settings persistence.
-
-### Extending to a Browser variant
-
-Reuse the same sources with a second `applicationId` and display label, and
-configure the documented browser endpoint:
-`http://html-display:8080/api/display/url`.
-Both variants can send identical JSON bodies. Android requires *different*
-application IDs if the two APKs should be installed simultaneously.
+For a future browser-sharing variant, HTML Display separately accepts
+POST /api/display/url with a JSON url field on port 8080. A second Android
+application ID would allow both variants to be installed together.
