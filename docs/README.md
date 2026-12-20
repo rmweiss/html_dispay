@@ -9,7 +9,9 @@ HTML Display is a small Go control server for an existing Chromium kiosk tab. It
 - [Git-based NixOS deployment](git-deployment.md) — migration and routine `git pull` / `nixos-rebuild switch` workflow
 - [Earlier kiosk deployment](deployment.md) — historical setup and tested tty1 precautions
 - [Audio and Scene Composer](audio.md) — working Music Assistant/Squeezelite integration, browser priority, limitations, and planned mpv takeover
-- [Temporary mpv takeover: first concept](mpv-takeover-concept.md) — proposed mpv playback and return to Chromium; not implemented
+- [MPV controller](mpv-controller.md) — independent video playback, REST/MQTT, and deployment notes
+- [Temporary MPV takeover: first concept](mpv-takeover-concept.md) — historical design proposal
+- [VacuumTube evaluation](vacuumtube.md) — standalone YouTube receiver tests, MPRIS, DIAL, audio routing, and proposed integration (not deployed)
 - [Plans and open questions](roadmap.md) — desired behavior that the current Go code does not implement
 
 The [repository README](../README.md) is the quick start. These pages describe the current code unless a section explicitly says **Planned**. The project-wide [HTML Display design document](https://docs.google.com/document/d/1A4dgv5Gr0XnCopPfRQsLVq9IHdqAgYk8Yn513VgB0mo/edit) marks itself outdated and directs readers to the repository documentation. These pages record current behavior, reported appliance validation, and remaining proposals.
