@@ -18,7 +18,7 @@ class MpvClient(private val baseUrl: String) {
         val error: String
     ) {
         val active get() = state in setOf("starting", "playing", "paused", "buffering", "stopping")
-        val canSeek get() = active && duration.isFinite() && duration > 0
+        val canSeek get() = state in setOf("playing", "paused", "buffering") && duration.isFinite() && duration > 0 && duration <= 86400
     }
 
     fun status(): Status {
