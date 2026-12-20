@@ -29,18 +29,30 @@ local address, and never expose unauthenticated APIs to the Internet.
 
 ## Build and test
 
-Open this directory in Android Studio (Android SDK 35, JDK 17), or use a
-trusted Gradle 8.9 installation and the Android SDK:
+From this directory on Fedora/Linux, with **Java 17** and **Android SDK 35**
+installed (Android Studio can install the SDK):
 
 ```sh
-gradle :app:testDebugUnitTest
-gradle :app:assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+make help     # List available commands
+make check    # Run unit tests and build the debug APK
+make test     # Run unit tests only
+make apk      # Build APK only
 ```
 
-The project does not check in a Gradle wrapper yet. You can generate one via
-`gradle wrapper --gradle-version 8.9`. The versions are Android Gradle
-Plugin 8.7.3, Kotlin 2.0.21, Java 17, JUnit 4.13.2, and test-only MockWebServer 4.12.0.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Install
+`make`, `curl`, `unzip`, and `sha256sum` if they are missing. The
+Makefile downloads **Gradle 8.9** once, verifies its official SHA-256 checksum,
+and caches it under `.gradle-local/`. You **do not need Fedora's system
+Gradle package**, which may be a newer, incompatible release.
+
+To generate the standard Gradle Wrapper files, run `make wrapper`. After
+that, use `./gradlew :app:testDebugUnitTest` or `./gradlew :app:assembleDebug`
+instead of the system `gradle` command. To use Android Studio, open this
+`android-url-share` directory; use the Gradle wrapper as the project
+distribution once it has been generated.
+
+The build uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Java 17,
+JUnit 4.13.2, and test-only MockWebServer 4.12.0.
 
 ## A code tour for Python developers
 
