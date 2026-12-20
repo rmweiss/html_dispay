@@ -84,7 +84,8 @@ background services. HTTP 2xx means the receiver accepted the command,
 ### Testing
 
 The `testDebugUnitTest` task runs JVM unit tests without an Android emulator.
-The HTTP tests use the test-only OkHttp MockWebServer library to start an ephemeral\nloopback server and inspect the request. No production networking library is added.
+The HTTP tests use the test-only OkHttp MockWebServer library to start an ephemeral
+loopback server and inspect the request. No production networking library is added.
 For a manual test on a phone: share a YouTube watch URL and a `youtu.be` URL;
 verify the controller receives exactly one request; disable Wi-Fi to check
 failure reporting; change the endpoint and retry; restart the app to verify
