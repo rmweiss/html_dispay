@@ -45,6 +45,16 @@ in {
       ];
       description = "Options passed to MPV; audio routing belongs to the wrapper. The controller appends its IPC arguments and source.";
     };
+    youtubeCookiesFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/home/display/youtube-cookies.txt";
+      description = ''
+        Optional path to a Netscape-format cookies file read by yt-dlp
+        through MPV. Keep the file outside the Nix store and Git, and
+        readable by the display user. Set to null to disable cookies.
+      '';
+    };
     localRoots = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ "/home/display/Videos" ];
@@ -78,7 +88,7 @@ in {
           "-mqtt-broker ${lib.escapeShellArg cfg.mqttBroker}"
           "-mqtt-prefix ${lib.escapeShellArg cfg.mqttPrefix}"
           "-mpv-bin ${lib.escapeShellArg cfg.mpvBinary}"
-          "-mpv-options ${lib.escapeShellArg (builtins.toJSON cfg.mpvOptions)}"
+          "-mpv-options ${lib.escapeShellArg (builtins.toJSON (cfg.mpvOptions ++ lib.optional (cfg.youtubeCookiesFile != null) "--ytdl-raw-options=cookies=${cfg.youtubeCookiesFile}"))}"
           "-local-roots ${lib.escapeShellArg (builtins.toJSON cfg.localRoots)}"
         ];
         Restart = "always";
