@@ -1,6 +1,6 @@
 # Audio architecture
 
-> **Status:** Browser > External suppression was validated in October 2026. On 2026-11-14, MPV > External takeover and automatic restoration were also verified on the N100 using explicit MPV PulseAudio role/sink routing. A standalone MPV controller, MQTT state reporting and media-player API are not yet implemented.
+> **Status:** Browser > External suppression was validated in October 2026. MPV Takeover audio priority and Squeezelite restoration were validated in November 2026. An **independent Go MPV controller**, systemd service, REST API, MQTT state reporting, cache sensors and basic web form are now implemented and appliance-tested. See [MPV controller](mpv-controller.md). A native MQTT-discovered media-player entity is not implemented; an optional [Home Assistant Template player](home-assistant-mpv.md) is documented.
 
 HTML Display hosts the Chromium kiosk; it does not interpret Scene Composer scenes or mix their sounds. Audio has two nested scopes: Scene Composer mixes sounds *within its browser player*, while PipeWire/WirePlumber is intended to arbitrate *between system audio producers*.
 
@@ -31,9 +31,9 @@ The intended appliance policy is:
 | Middle: Browser | Chromium, including Scene Composer and other pages | Audible when no takeover audio is active; suppresses external audio while producing audio |
 | Lowest: External | Independent players such as Squeezelite | Audible beside a silent dashboard, slideshow, or other silent page |
 
-Only the highest class **currently producing audio** should be audible. A running Chromium process or a silent page alone must not suppress external audio. Lower-class producers may continue playing while inaudible and become audible again automatically when higher-class audio stops. This is the desired behavior. The current two-class implementation suppresses Squeezelite without pausing Music Assistant; playback position continues advancing. Its activity decision follows stream/link lifetime rather than measuring actual sound level. An external player can survive browser navigation because it is independent of the page. Its own service or controller owns its playlist, transport, and volume; HTML Display does not need an `/api/audio` endpoint for Squeezelite.
+Only the highest class **currently producing audio** should be audible. A running Chromium process or a silent page alone must not suppress external audio. Lower-class producers may continue playing while inaudible and become audible again automatically when higher-class audio stops. This is the configured three-class behavior. The role policy suppresses Squeezelite without pausing Music Assistant; playback position continues advancing. Its activity decision follows stream/link lifetime rather than measuring actual sound level. An external player can survive browser navigation because it is independent of the page. Its own service or controller owns its playlist, transport, and volume; HTML Display does not need an `/api/audio` endpoint for Squeezelite.
 
-This is an application-level policy, separate from Scene Composer's internal background/effects mixer. An mpv takeover must suppress both browser and external audio. An audio-only mpv item, if supported, keeps Chromium visible while retaining the highest audio priority. See the [mpv concept](mpv-takeover-concept.md) for its separate process/API lifecycle.
+This is an application-level policy, separate from Scene Composer's internal background/effects mixer. MPV Takeover is the highest class and is intended to suppress browser and external audio. Audio-only MPV with Chromium left visible is a future option, not an implemented controller mode. See the [current MPV controller](mpv-controller.md) for the independent process/API lifecycle.
 
 ## Implemented WirePlumber role-based priority
 
@@ -63,7 +63,7 @@ html-display-mpv --no-config --fullscreen --keep-open=no \
   'https://www.youtube.com/watch?v=nfsEFdA76mQ'
 ```
 
-The wrapper sets the `Takeover` role, selects MPV's PulseAudio backend and the `html-display-takeover` sink, then passes all user-supplied MPV arguments through unchanged. It runs as a normal command, **not** a background player service; it must be invoked inside the `display` user's audio and graphical session. The future standalone controller can invoke this wrapper or reproduce its audio settings, while making all other MPV options configurable. Do not assume invoking plain `mpv` will apply the desired priority. Changing audio backend/sink flags may intentionally bypass the tested baseline.
+The wrapper sets the `Takeover` role, selects MPV's PulseAudio backend and the `html-display-takeover` sink, then passes all user-supplied MPV arguments through unchanged. It runs as a normal command, **not** a background player service; it must be invoked inside the `display` user's audio and graphical session. The standalone controller invokes this wrapper and takes its other MPV options from the NixOS module. Do not assume invoking plain `mpv` will apply the desired priority. Changing audio backend/sink flags may intentionally bypass the tested baseline.
 
 During the successful takeover test, MPV logged one startup audio underrun and 905 dropped frames over 90 seconds; no obvious stuttering was noticed, but video was not closely watched. Earlier native PipeWire/OpenGL testing showed better reported frame delivery. Performance under PulseAudio therefore remains a tuning task, not a reason to alter the tested priority topology prematurely.
 
@@ -71,7 +71,7 @@ During the successful takeover test, MPV logged one startup audio underrun and 9
 
 Music Assistant remains responsible for playlist, transport, and player volume. Local suppression is the chosen default for background music: it removes an audio/API dependency on the remote server and lets playback continue during interruptions. Pause/resume could later be useful for podcasts or audiobooks, but would require reliable browser activity detection, manual-control ownership tracking, and a decision about group playback. It is not currently implemented.
 
-See [deployment](deployment.md#music-assistant-and-audio) for setup and diagnostics. Future MPV integration must still test Browser → MPV → Browser and all three together, plus explicit pause/stop/crash recovery.
+See [deployment](deployment.md#music-assistant-and-audio) for setup and diagnostics. The MPV controller is now deployed; additional validation is still desirable for simultaneous Chromium/MPV audio, explicit pause/stop/crash recovery and restarts. See the [controller checklist](mpv-controller.md#validation-remaining).
 
 Upstream references: [role policy](https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/features.html), [WirePlumber 0.5.14 role-sink example](https://github.com/PipeWire/wireplumber/blob/0.5.14/src/config/wireplumber.conf.d.examples/media-role-nodes.conf), and [PipeWire PulseAudio stream rules](https://docs.pipewire.org/page_module_protocol_pulse.html).
 
