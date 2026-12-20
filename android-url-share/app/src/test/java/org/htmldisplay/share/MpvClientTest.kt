@@ -66,6 +66,27 @@ class MpvClientTest {
         }
     }
 
+    @Test fun playsPastedUrlAndRejectsInvalidInput() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"state":"starting"}"""))
+        server.start()
+        try {
+            val client = MpvClient(server.url("/").toString().trimEnd('/'))
+            val url = "https://www.youtube.com/watch?v=abc123&list=xyz"
+            client.play(url)
+            val request = server.takeRequest(2, TimeUnit.SECONDS)!!
+            assertEquals("POST", request.method)
+            assertEquals("/api/player/play", request.path)
+            assertEquals("application/json; charset=utf-8", request.getHeader("Content-Type"))
+            assertEquals("""{"source":"https://www.youtube.com/watch?v=abc123&list=xyz"}""",
+                request.body.readUtf8())
+            assertTrue(runCatching { client.play("file:///etc/passwd") }.isFailure)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test fun exposesHttpError() {
         val server = MockWebServer()
         server.enqueue(MockResponse().setResponseCode(409)
