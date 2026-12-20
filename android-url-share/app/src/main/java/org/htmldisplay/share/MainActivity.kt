@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var addressField: EditText
     private lateinit var notice: TextView
+    private lateinit var manualUrlField: EditText
+    private lateinit var manualFeedback: TextView
+    private lateinit var manualPlayButton: Button
     private lateinit var source: TextView
     private lateinit var playback: TextView
     private lateinit var position: TextView
@@ -189,6 +192,21 @@ class MainActivity : Activity() {
         settingsPanel = buildSettings(root).apply {
             visibility = if (savedAddress() == null) View.VISIBLE else View.GONE
         }
+        add(root, label("Play a video URL"))
+        manualUrlField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            hint = "https://www.youtube.com/watch?v=..."
+        }
+        add(root, manualUrlField)
+        manualPlayButton = Button(this).apply {
+            text = "Play URL"
+            setOnClickListener { playManualUrl() }
+        }
+        add(root, manualPlayButton)
+        manualFeedback = label("")
+        add(root, manualFeedback)
+
         playback = label("Connecting…", 18f)
         source = label("No video")
         position = label("0:00 / 0:00")
@@ -242,6 +260,37 @@ class MainActivity : Activity() {
         add(root, controls)
         add(root, label("Volume is managed separately by HTML Display / Home Assistant."))
         updateControls(null)
+    }
+
+    private fun playManualUrl() {
+        val address = savedAddress()
+        if (address == null) {
+            manualFeedback.text = "Set the MPV server address in Settings first."
+            return
+        }
+        val url = manualUrlField.text.toString().trim()
+        if (!ShareUrl.isWebUrl(url)) {
+            manualFeedback.text = "Enter a valid http:// or https:// video URL."
+            return
+        }
+        manualPlayButton.isEnabled = false
+        manualFeedback.text = "Sending video…"
+        worker.execute {
+            val result = runCatching { MpvClient(address).play(url) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                manualPlayButton.isEnabled = true
+                result.onSuccess {
+                    manualFeedback.text = "Video accepted. Checking playback status…"
+                }.onFailure {
+                    manualFeedback.text = "Could not play URL: " + it.message
+                }
+                if (polling && !pollInFlight) {
+                    handler.removeCallbacks(pollTask)
+                    handler.post(pollTask)
+                }
+            }
+        }
     }
 
     private fun renderStatus(s: MpvClient.Status) {
