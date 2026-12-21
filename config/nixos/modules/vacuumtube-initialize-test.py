@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import stat
 import unittest
 
 HELPER = Path(__file__).with_name("vacuumtube-initialize.sh")
@@ -22,12 +23,17 @@ class InitTest(unittest.TestCase):
         self.events = self.root / "events"
         self.state.write_text("1")
         self.events.write_text("")
+        self.runtime = self.root / "runtime"
+        self.runtime.mkdir()
+        self.sway_socket = self.runtime / "sway-ipc.1001.123.sock"
+        os.mknod(self.sway_socket, stat.S_IFSOCK | 0o600)
         self.pid = os.getpid()
         self.env = {
             **os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
             "STATE": str(self.state), "EVENTS": str(self.events),
             "TARGET_PID": str(self.pid), "SCENARIO": "visible-ready",
             "VACUUMTUBE_WORKSPACE": "2", "VACUUMTUBE_DIAL_PORT": "18100",
+            "XDG_RUNTIME_DIR": str(self.runtime), "SWAYSOCK": str(self.sway_socket),
         }
         self.script("sleep", "#!/bin/bash\nexit 0\n")
         self.script("curl", """#!/usr/bin/env python3
@@ -52,7 +58,11 @@ state = Path(os.environ["STATE"])
 events = Path(os.environ["EVENTS"])
 args = " ".join(sys.argv[1:])
 focus = int(state.read_text())
-if "get_workspaces" in args:
+if "get_version" in args:
+    print("{}")
+elif not os.environ.get("SWAYSOCK"):
+    sys.exit(1)
+elif "get_workspaces" in args:
     print(json.dumps([{"num": i, "name": str(i), "focused": i == focus} for i in (1, 2, 3)]))
 elif "get_tree" in args:
     pid = int(os.environ["TARGET_PID"])
@@ -84,6 +94,11 @@ else:
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
+
+    def test_discovers_socket_after_start(self):
+        self.env.pop("SWAYSOCK", None)
+        self.run_helper("visible-ready")
+        self.assertEqual(self.events.read_text().splitlines(), ["2", "1"])
 
     def test_already_ready(self):
         self.run_helper("ready")
