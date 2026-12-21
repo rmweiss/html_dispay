@@ -208,8 +208,9 @@ The [standalone package override](../config/nixos/modules/vacuum-tube-package.ni
 uses Nixpkgs' existing VacuumTube derivation, with its original dependencies
 and wrapper, and appends the patch. Its default Nixpkgs revision is pinned to
 `23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (VacuumTube 2.1.1).
-It is not imported from configuration.nix and does not change the running
-system. To build for manual testing, from the repository root:
+It can be built independently of the opt-in service and building it alone
+does not change the running system. To build for manual testing, from the
+repository root:
 
 ~~~sh
 VT=$(nix build --impure --no-link --print-out-paths \
