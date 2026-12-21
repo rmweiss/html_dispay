@@ -4,9 +4,11 @@
 and the N100 HTML Display appliance are substantially complete. Native
 casting, background playback, workspace control, audio arbitration and
 MPRIS identification/polling have been demonstrated. Long-term playback
-reliability and persistent DIAL firewall handling remain open. No VacuumTube service, controller, NixOS module,
-permanent firewall rules, or changes to MPV have been implemented. The
-existing MPV controller remains the production player.
+reliability and persistent DIAL firewall handling remain open. A standalone
+patched package is available for manual testing; no VacuumTube service,
+controller, imported NixOS module, permanent firewall rules, or changes to
+MPV have been implemented. The existing MPV controller remains the
+production player.
 
 ## Motivation and proposed direction
 
@@ -183,15 +185,67 @@ nixos-firewall-tool reset
 
 Reset removes other temporary exceptions too. Do not expose DIAL to
 untrusted networks or permanently open a large TCP port range. For
-production, prefer evaluating a small upstream/Nix patch allowing an
-optional fixed DIAL HTTP port (e.g. VACUUMTUBE_DIAL_PORT), retaining the
-upstream dynamic-port default. The upstream 2.1.1 code calls
-`server.listen(0, '0.0.0.0', ...)`; the proposed environment variable
-is not implemented or supported today. Validate the configured port,
-conflicts, restart behavior, and SSDP advertisement. Alternatively, a
-tightly managed temporary rule limited to the appropriate trusted
-interface/network can follow the actual listener lifecycle. TV-code pairing is another possible test,
-not yet validated on the appliance.
+production, the preferred approach is an optional fixed DIAL port rather
+than opening the entire ephemeral range. A tightly managed temporary rule
+limited to the trusted network is another option. TV-code pairing is not yet
+validated on the appliance.
+
+### Standalone patched package (pending appliance acceptance)
+
+The upstream 2.1.1 listener calls `server.listen(0, '0.0.0.0', ...)`.
+The local [patch](../config/nixos/modules/patches/vacuum-tube-fixed-dial-port.patch)
+adds the optional runtime environment variable VACUUMTUBE_DIAL_PORT.
+Unset or 0 retains the upstream dynamic-port behavior. A positive decimal
+integer from 1 to 65535 selects that TCP port (normal OS privilege checks
+still apply); empty, nonnumeric or out-of-range values reject DIAL startup.
+If the port is occupied, existing DIAL error handling reports the failure
+rather than silently switching to a dynamic port. The SSDP UDP port
+remains 1900; discovery already advertises the actual HTTP server port.
+This is a local extension, not an upstream option.
+
+The [standalone package override](../config/nixos/modules/vacuum-tube-package.nix)
+uses Nixpkgs' existing VacuumTube derivation, with its original dependencies
+and wrapper, and appends the patch. Its default Nixpkgs revision is pinned to
+`23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (VacuumTube 2.1.1).
+It is not imported from configuration.nix and does not change the running
+system. To build for manual testing, from the repository root:
+
+~~~sh
+VT=$(nix build --impure --no-link --print-out-paths \
+  --expr 'import ./config/nixos/modules/vacuum-tube-package.nix {}')
+sudo -u display -H "$VT/bin/VacuumTube" --version
+~~~
+
+Stop the existing VacuumTube first. Confirm TCP 18100 is free (`ss -ltnp`).
+Use the same launch command and portable profile as above, substituting
+the patched VT path and adding `VACUUMTUBE_DIAL_PORT=18100` to the
+`sudo -u display -H env ...` environment, before the executable. Port
+18100 is a test choice, not a permanent assignment; the patch defaults
+to dynamic allocation. On the trusted test network only:
+
+~~~sh
+nixos-firewall-tool open udp 1900
+nixos-firewall-tool open tcp 18100
+ss -lunp | grep ':1900'
+ss -ltnp | grep ':18100'
+~~~
+
+Verify the listener, phone discovery, casting, and pause/resume; restart
+VacuumTube with the same environment and confirm it still listens on
+TCP 18100 and can be discovered without adding another firewall rule.
+Check that launching without the variable restores the dynamic default.
+Use the temporary-firewall cleanup guidance above. Do not configure a
+permanent wide-open port range.
+
+Source-level verification: the patch applied cleanly to the upstream
+v2.1.1 file and the patched HTTP listener passed standalone Node.js
+checks for unset/0, a fixed port, invalid values, and an occupied port
+(EADDRINUSE without dynamic fallback). The complete Nix derivation,
+Electron preload environment propagation and real DIAL discovery after
+restart are pending appliance testing. When upgrading, deliberately
+advance the Nixpkgs pin (or pass an explicit pkgs argument), check patch
+application, rebuild and repeat the casting/restart tests. Remove the
+patch once an equivalent upstream feature is available.
 
 The discovery name and YouTube MDX label are generated from the
 hostname, e.g. html-display (VacuumTube). No upstream device-name
@@ -476,8 +530,11 @@ change and is not needed for the initial integration.
 - [ ] Verify CLI deeplinks and replacement.
 - [ ] Check concurrent Bluetooth/browser/MPV audio, gain and crash recovery.
 - [ ] Verify hardware decoding and performance.
-- [ ] Determine safe persistent discovery/firewall and account/profile setup;
-  test reliability across multiple videos and sessions.
+- [x] Prepare pinned standalone fixed-DIAL-port package override and verify
+  listener behavior in standalone Node.js tests.
+- [ ] Build and test the patched NixOS package, including stable DIAL port
+  and phone discovery across restart; determine safe persistent firewall
+  and account/profile setup; test reliability across multiple sessions.
 - [ ] Design the optional service/controller, MQTT entities and explicit
   workspace controls; test HA-owned switching, including manual override,
   timeout/debounce and restart recovery. No implementation in this document.
