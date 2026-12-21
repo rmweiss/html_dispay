@@ -1,7 +1,10 @@
 # VacuumTube: standalone YouTube playback evaluation
 
-**Status (2026-12-20):** Manual evaluation on a Linux desktop and the N100
-HTML Display appliance. No VacuumTube service, controller, NixOS module,
+**Status (2026-12-21):** Standalone feasibility tests on a Linux desktop
+and the N100 HTML Display appliance are substantially complete. Native
+casting, background playback, workspace control, audio arbitration and
+MPRIS identification/polling have been demonstrated. Long-term playback
+reliability and persistent DIAL firewall handling remain open. No VacuumTube service, controller, NixOS module,
 permanent firewall rules, or changes to MPV have been implemented. The
 existing MPV controller remains the production player.
 
@@ -15,10 +18,13 @@ not a replacement for MPV's general video and local-file functionality.
 It still depends on YouTube's service and is not guaranteed immune to
 playback or account restrictions.
 
-The preferred experiment is a persistent receiver, hidden whenever no
-video is active, controlled via MPRIS and CLI deeplinks, with Sway IPC for
-foreground takeover. CDP is a possible later extension, not a first-stage
-dependency.
+The preferred integration is a persistent receiver on a separate Sway
+workspace, with MPRIS observation and transport controls and optional CLI
+deeplinks. Expose playback state and explicit workspace controls to Home
+Assistant (HA); HA owns the visibility switching policy, including whether
+to return immediately, after a timeout, or on another condition. Keep the
+receiver running when its workspace is not visible. CDP is a possible
+later extension, not a first-stage dependency.
 
 ## Reported test results
 
@@ -35,10 +41,14 @@ dependency.
 | MPRIS stop | Reports Stopped on query; screen becomes black/blank |
 | Audio Takeover routing on appliance | Verified PipeWire links to Takeover sink |
 | Audio release on appliance | Squeezelite audible again after a short delay on pause, stop or no video, without closing VacuumTube |
-| Start a new cast from hidden/idle Sway workspace | Not yet tested |
-| MPRIS process identification and polling on appliance | Not yet tested |
+| Start a new cast from hidden/idle Sway workspace | Verified; audio-only until workspace 2 is selected |
+| Switch between Chromium and VacuumTube during playback | Verified; playback continues, phone pause/resume works |
+| MPRIS process identification on appliance | Verified: D-Bus owner PID and native Sway window PID match; systemd scope identifies VacuumTube |
+| MPRIS polling and service lifecycle on appliance | One-second status polling reported working; service name stable through playback/casting transitions, changes on process restart |
+| DIAL TCP listener after restart | Different port observed; new temporary firewall exception required |
+| Playback reliability | Both desktop and appliance initially failed with a generic playback error; improved after desktop adblock disabled and subsequent NixOS test; causal relationship and long-term stability unproven |
 | CLI deeplinks | Verified in source, pending runtime tests |
-| Natural end of last video, autoplay disabled | Not yet resolved |
+| Natural end and stop/disconnect transitions | User reported polling test looked good; individual event timeline and autoplay setting not recorded |
 | CDP, hardware decode and resource usage | Not tested |
 
 ## Reproduce the appliance test
@@ -98,6 +108,43 @@ Sway session explicitly. The application runs in the terminal; use a
 second SSH session for diagnostics. The test profile may contain
 authentication cookies and should stay private and outside Git/Nix.
 
+## Playback reliability and configuration
+
+During resumed testing, playback stopped after a few seconds with a generic
+“something went wrong” message. The desktop AppImage showed the same symptom,
+so a NixOS-specific or Sway visibility problem became less likely. Related
+upstream reports include [#189](https://github.com/shy1132/VacuumTube/issues/189)
+and [#198](https://github.com/shy1132/VacuumTube/issues/198); these are possible
+related issues, not a diagnosis of this appliance.
+
+Desktop playback subsequently improved. Comparing the two profiles showed
+adblock was enabled on the appliance and disabled on the desktop; the other
+observed differences were volume, SponsorBlock UUID and hide_shorts.
+The subsequent appliance workspace tests and MPRIS tests succeeded. Adblock
+was the suggested controlled variable; whether it alone caused the improvement
+was not established. Keep it disabled for subsequent baseline tests, and
+record errors, account, video and playback method if failures recur.
+
+VacuumTube 2.1.1 stores application settings in config.json, independently
+of the Electron sessionData directory. The AppImage defaults to
+`~/.config/VacuumTube/config.json`; our launch uses
+`/home/display/vacuumtube-test/config.json`. Compare settings rather than
+cloning the login/session profile. With VacuumTube stopped, preserve a
+backup before changing a setting:
+
+~~~sh
+cp /home/display/vacuumtube-test/config.json \
+   /home/display/vacuumtube-test/config.json.backup
+sed -i 's/"adblock": true/"adblock": false/' \
+  /home/display/vacuumtube-test/config.json
+~~~
+
+If importing a configuration file from another machine, ensure it remains
+owned by display and preserve the intended appliance volume and identity.
+Additional Chromium switches live in flags.txt. YouTube preferences and
+login/session data are not necessarily contained in config.json; do not
+copy authentication data into the repository or Nix store.
+
 ## DIAL casting and temporary firewall
 
 The mobile app initially could not discover the appliance, even after
@@ -124,8 +171,10 @@ nixos-firewall-tool open udp 1900
 nixos-firewall-tool open tcp 46227
 ~~~
 
-**46227 was specific to that run**. Recheck after restart. No permanent
-firewall configuration was changed. Close the test exceptions afterwards;
+**46227 was specific to that run**. A subsequent VacuumTube restart
+required opening a different TCP port, confirming that a static exception
+for the previous port is insufficient. Recheck after every restart. No
+permanent firewall configuration was changed. Close the test exceptions afterwards;
 if there are no other temporary exceptions to preserve:
 
 ~~~sh
@@ -134,9 +183,14 @@ nixos-firewall-tool reset
 
 Reset removes other temporary exceptions too. Do not expose DIAL to
 untrusted networks or permanently open a large TCP port range. For
-production, evaluate a small upstream/Nix patch allowing a fixed DIAL
-HTTP port, or a tightly managed temporary rule limited to the appropriate
-trusted interface/network. TV-code pairing is another possible test,
+production, prefer evaluating a small upstream/Nix patch allowing an
+optional fixed DIAL HTTP port (e.g. VACUUMTUBE_DIAL_PORT), retaining the
+upstream dynamic-port default. The upstream 2.1.1 code calls
+`server.listen(0, '0.0.0.0', ...)`; the proposed environment variable
+is not implemented or supported today. Validate the configured port,
+conflicts, restart behavior, and SSDP advertisement. Alternatively, a
+tightly managed temporary rule limited to the appropriate trusted
+interface/network can follow the actual listener lifecycle. TV-code pairing is another possible test,
 not yet validated on the appliance.
 
 The discovery name and YouTube MDX label are generated from the
@@ -149,7 +203,7 @@ queue panel. Turning off autoplay does not remove manually queued
 videos. Test natural end with an empty queue, both when casting and
 when playing directly on VacuumTube; previous tests started another video.
 
-## MPRIS behavior (Linux desktop AppImage)
+## MPRIS behavior (desktop and appliance)
 
 Electron appears as chromium.instance<PID>, not VacuumTube. Multiple
 Chromium-based players may coexist. The desktop tests used
@@ -213,10 +267,56 @@ sudo -u display env XDG_RUNTIME_DIR="$RUNTIME" \
 ~~~
 
 The service name above is an example from the desktop test; use the
-actual reported appliance name. The controller should eventually use
-direct D-Bus calls (or playerctl for a standalone prototype) and query
-PlaybackStatus once per second. MPRIS is not yet a proven source of
-canonical YouTube video IDs/URLs.
+actual reported appliance name. On NixOS the MPRIS D-Bus owner and the
+Sway window had the same PID (6383 in the captured test). Its D-Bus
+owner process was electron (Electron 45.4.1), with systemd user scope
+`app-rocks.shy.VacuumTube-6383.scope`. The kiosk Chromium window had
+PID 942, on workspace 1. The native VacuumTube window had app ID
+`rocks.shy.VacuumTube`, on workspace 2. These PIDs, scope suffixes and
+container IDs are per-run examples, not configuration constants.
+
+Run diagnostics as the display user in the existing session. From root,
+use nix-shell -p playerctl if needed, then define the helpers:
+
+~~~sh
+DISPLAY_UID=$(id -u display)
+RUNTIME="/run/user/$DISPLAY_UID"
+
+pc() {
+  sudo -u display env XDG_RUNTIME_DIR="$RUNTIME" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus" playerctl "$@"
+}
+bc() {
+  sudo -u display env XDG_RUNTIME_DIR="$RUNTIME" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus" busctl --user "$@"
+}
+
+pc --list-all
+bc --no-pager list | grep org.mpris.MediaPlayer2
+# Substitute exact player name from pc --list-all:
+PLAYER=chromium.instance12345
+bc status "org.mpris.MediaPlayer2.$PLAYER"
+while true; do
+  printf '%s ' "$(date +%T)"
+  pc -p "$PLAYER" status
+  sleep 1
+done
+~~~
+
+The appliance polling test was reported to look good with workspace 1
+visible. The MPRIS name remained stable through playing, stopped and
+casting/disconnect/reconnect transitions; a restart ended that lifetime.
+The exact per-transition polling output was not retained. Test simultaneous
+kiosk media and transport commands explicitly before deployment.
+
+The future controller should use direct D-Bus calls (or playerctl for a
+prototype), associate the exact service with the supervised process or
+its cgroup, and query PlaybackStatus once per second. Revalidate ownership
+on service loss/re-registration or process restart; never guess from the
+generic chromium prefix. Distinguish Stopped from an unavailable service
+and publish availability independently. Signals can supplement polling
+but a silent event stream is not evidence of stop. MPRIS is not yet a proven
+source of canonical YouTube video IDs/URLs or buffering metrics.
 
 ## Audio observations
 
@@ -263,13 +363,44 @@ If necessary, use the complete graphical and D-Bus environment from the
 launch command above. Test cold launch, a second invocation, URL
 replacement, youtu.be links, and account prompts.
 
-The application suppresses visibility-change handlers and defaults to
-not pausing on blur; desktop minimized playback was observed. Sway IPC
-can inspect windows and move them to a hidden workspace or scratchpad.
-The application does not itself implement an appliance standby mode.
-Test with the actual Sway container ID from get_tree, not the Chromium
-kiosk window. Ensure existing fullscreen Chromium stays intact;
-native Wayland focus requests may be restricted.
+### Sway workspace lifecycle (verified)
+
+VacuumTube suppresses visibility-change handlers and defaults to not
+pausing on blur. Desktop minimized playback also worked. The appliance
+uses separate Sway workspaces rather than closing/minimizing the app:
+workspace 1 for the existing Chromium kiosk, workspace 2 for VacuumTube.
+The app ID is stable across observed launches; the window PID and
+container ID are not.
+
+Recreate the shell helper after opening a new root shell; sw is a helper,
+not a package (jfsw is unrelated). Select the actual Sway socket if
+multiple are present:
+
+~~~sh
+DISPLAY_UID=$(id -u display)
+RUNTIME="/run/user/$DISPLAY_UID"
+SWAY_SOCKET=$(find "$RUNTIME" -maxdepth 1 \
+  -type s -name 'sway-ipc.*.sock' -print -quit)
+sw() {
+  sudo -u display env XDG_RUNTIME_DIR="$RUNTIME" \
+    SWAYSOCK="$SWAY_SOCKET" swaymsg "$@"
+}
+sw -t get_tree
+sw '[app_id="rocks.shy.VacuumTube"] move container to workspace number 2'
+sw workspace number 1
+# Initiate cast on phone while workspace 1 is active
+sw workspace number 2
+sw workspace number 1
+~~~
+
+Observed sequence: start casting while Chromium is visible (video is
+audible but not shown), switch to workspace 2 to view the video, switch
+back to workspace 1, pause and resume via the phone. All worked without
+reinitializing VacuumTube. The existing Chromium window was retained.
+Thus visibility can be controlled independently of player lifecycle.
+Closing the last VacuumTube window instead terminates the receiver.
+Crash/restart, workspace restoration after reboot, exact focus behavior
+on CLI deeplinks and concurrent media remain acceptance tests.
 
 On the appliance test, login succeeded. Guest mode/default guest mode
 and separate portable profiles are privacy options to investigate for
@@ -288,50 +419,73 @@ measurement; compare against MPV at equal resolution and frame rate.
 ## Proposed integration (not implemented)
 
 Keep the existing Chromium/TV/brightness services and MPV for arbitrary
-media. First test a standalone persistent VacuumTube receiver with:
+media. Add VacuumTube as an opt-in persistent YouTube receiver, initially
+with its own profile and controller, analogous to the independent MPV
+service rather than replacing it.
 
-1. A process supervisor under display, independent of the kiosk control
-   server, retaining the profile and exact MPRIS association.
-2. One-second MPRIS polling; Playing activates fullscreen takeover,
-   Paused retains the visible video, and stable Stopped returns to
-   Chromium. A proposed 2–3 second debounce prevents flicker between
-   queued videos; tune on the appliance. An unavailable MPRIS service
-   must not be mistaken for idle without checking process health.
-3. Sway IPC to manage visibility; keep the receiver alive and discoverable
-   while hidden. Explicit stop must release audio and return to Chromium,
-   and the next cast must work. Recover safely after Sway/receiver crash.
-4. CLI deeplinks for explicit URL requests; native casting can start
-   outside the controller, so observe it and arbitrate exclusive
-   Takeover ownership before showing the player.
+1. Supervise the process as display in the graphical session while keeping
+   it independent of the kiosk control server. Preserve profile data,
+   process/cgroup identity and the exact MPRIS association; rediscover
+   on service or process restart.
+2. Publish observed playback state (Playing/Paused/Stopped mapped to
+   playing/paused/idle), availability and reliable metadata through the
+   existing MQTT/HA conventions, without inventing buffering metrics or
+   relying on track ID as a unique YouTube ID. Use polling as the reliable
+   fallback; expose transport controls once tested.
+3. Keep Chromium on workspace 1 and VacuumTube on workspace 2 by default
+   (configurable). Expose current workspace and explicit workspace/show
+   controls to HA through HTML Display's interface. Do not automatically
+   kill VacuumTube, stop its video or couple workspace switching to
+   pause/resume. Handle missing windows, restarts and availability safely.
+4. HA owns the switching policy: e.g. show VacuumTube on Playing, retain
+   it on Paused or return after a configurable HA timeout, and return on
+   stable idle. A 2–3 second debounce on natural transitions is a candidate
+   automation, not a built-in controller default. Manual switching must
+   remain possible. Test behavior during queue transitions, reconnects
+   and HA restarts. HA already owns brightness policy; preserve this
+   separation of mechanism and policy.
+5. Retain the existing audio takeover policy. Native casting is an
+   out-of-band start; define exclusive arbitration with MPV so two video
+   players cannot mix at equal Takeover priority. Establish safe DIAL
+   firewall configuration and validate reconnect after process restart.
+6. CLI deeplinks for explicit URLs are a candidate for a later stage;
+   test launch, focus, replacement and errors before routing URL requests.
 
 After validation, consider a shared backend coordinator behind the existing
 REST port 8081 and MQTT contract ([MPV controller](mpv-controller.md),
 [Android remote](../android-url-share/README.md),
 [Home Assistant](home-assistant-mpv.md)). Keep default replacement and
 replace:false semantics, local-file restrictions and HA-owned brightness.
-Add an optional backend choice/diagnostic only if needed; avoid misleading
-buffer percentages or stale duration. Preserve MPV by default until the
-new backend is proven. A standalone test service and coordinator do not
-exist yet. Dedicated external Unix IPC would require an upstream change
-and is not needed for the first experiment.
+Home Assistant's built-in MQTT discovery does not support media_player;
+use the existing sensor/command or template-media-player pattern if
+needed. Preserve MPV by default. A standalone service and coordinator do
+not exist yet. Dedicated external Unix IPC would require an upstream
+change and is not needed for the initial integration.
 
-### Next test order
+### Test and implementation backlog
 
-- [ ] Verify MPRIS association, polling and transport on NixOS, including
-  simultaneous kiosk media.
+- [x] Verify native NixOS launch, DIAL casting and temporary firewall.
+- [x] Verify Sway workspace switching, start cast while hidden, and phone
+  pause/resume with Chromium visible.
+- [x] Verify MPRIS PID association and one-second polling on NixOS; check
+  service name across cast transitions and process restart.
+- [x] Verify existing PipeWire Takeover routing and Squeezelite recovery.
+- [ ] Verify simultaneous kiosk MPRIS media, direct transport controls,
+  explicit MPRIS stop-to-next-cast, natural completion with autoplay off
+  and precise queue-transition timing. Preserve raw logs.
 - [ ] Verify CLI deeplinks and replacement.
-- [ ] Hide/restore VacuumTube with Sway IPC; initiate a new cast while hidden
-  and idle, then restore the exact preceding Chromium content.
-- [ ] Verify stop-to-next-cast, natural completion with autoplay off,
-  queue transitions and debounce behavior.
-- [ ] Check concurrent Bluetooth/browser audio, gain and crash recovery.
+- [ ] Check concurrent Bluetooth/browser/MPV audio, gain and crash recovery.
 - [ ] Verify hardware decoding and performance.
-- [ ] Determine safe persistent discovery/firewall and account/profile setup.
-- [ ] Only then design the shared media-controller integration.
+- [ ] Determine safe persistent discovery/firewall and account/profile setup;
+  test reliability across multiple videos and sessions.
+- [ ] Design the optional service/controller, MQTT entities and explicit
+  workspace controls; test HA-owned switching, including manual override,
+  timeout/debounce and restart recovery. No implementation in this document.
 
 ## Upstream references
 
 - [VacuumTube 2.1.1 README](https://github.com/shy1132/VacuumTube/blob/v2.1.1/README.md)
+- [Application configuration](https://github.com/shy1132/VacuumTube/blob/v2.1.1/src/config.js)
 - [Main process / command-line parsing](https://github.com/shy1132/VacuumTube/blob/v2.1.1/src/index.js)
 - [Leanback DIAL and deeplink bridge](https://github.com/shy1132/VacuumTube/blob/v2.1.1/src/preload/modules/h5vcc/index.js)
 - [DIAL HTTP listener](https://github.com/shy1132/VacuumTube/blob/v2.1.1/src/preload/modules/h5vcc/dial/http.js)
