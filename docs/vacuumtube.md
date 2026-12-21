@@ -279,7 +279,9 @@ using the same profile at the same time. The service sets the existing
 audio Takeover environment, native Wayland, fullscreen and fixed TCP
 18100. The existing Sway configuration assigns only the native app ID
 rocks.shy.VacuumTube to workspace 2 and requests no focus/fullscreen.
-No automatic workspace switching, playback control, MQTT integration,
+A bounded, configurable startup-only visibility workaround may briefly
+show the receiver if hidden DIAL initialization stalls (see below). No
+playback-triggered workspace switching, playback control, MQTT integration,
 MPV arbitration or brightness changes are included.
 
 ### Enable and test on the appliance
@@ -394,46 +396,76 @@ and --disable-backgrounding-occluded-windows via flags.txt did not solve
 this behavior. Restore the pre-test flags file (if one existed), or
 remove only these experimental entries before the next test.
 
-### Experimental Electron window setting
+### Startup-only visibility workaround (pending appliance test)
 
-The [background throttling patch](../config/nixos/modules/patches/vacuum-tube-background-throttling.patch)
-adds an optional VACUUMTUBE_BACKGROUND_THROTTLING=0 environment variable
-to the BrowserWindow webPreferences (backgroundThrottling: false).
-Standalone launches retain Electron's default behavior when the variable
-is unset. The persistent receiver sets it to 0 by default; set
-services.htmlDisplayVacuumTube.backgroundThrottling = true to restore
-the upstream setting. See [Electron WebPreferences](https://www.electronjs.org/docs/latest/api/structures/web-preferences).
-This may increase resource use while hidden. It is an experimental
-fix for the observed startup issue; there is no automatic workspace
-switching in the service.
+The experimental Electron BrowserWindow backgroundThrottling: false
+patch also failed: the application endpoint remained 404 until workspace
+2 was shown. This patch and its service option have been removed; retain
+only the fixed-port source patch and the network-online ordering fix.
+If backgroundThrottling was explicitly set in the local NixOS config,
+remove that now-obsolete option. The actual compositor/rendering cause
+remains unproven.
 
-The patch applies against upstream v2.1.1, passes Node.js syntax and
-environment-default checks; the actual effect in Electron/Sway remains
-untested. After deploying, keep Chromium visible, restart the service,
-and observe the application status (substitute the appliance LAN address
-and configured port). Do not publish the DIAL response body, which can
-contain session identifiers:
+As a practical workaround, the launcher starts a bounded
+[initialization helper](../config/nixos/modules/vacuumtube-initialize.sh)
+in the same service cgroup, then execs VacuumTube as before. The helper
+inherits the validated Sway socket; it verifies the Sway window matches
+the service's starting process PID and configured workspace. It probes
+the local DIAL endpoint using HTTP status only, never logging the XML
+body (which can contain session identifiers).
+
+- If the endpoint responds 200, no workspace switch is made.
+- After five consecutive 404 responses with the identified window
+  hidden, the helper briefly shows the VacuumTube workspace, but only
+  if the original numbered workspace is still focused.
+- It polls until 200 or a bounded visible-time timeout (15 seconds plus
+  a possible in-flight probe), then restores the previous numbered
+  workspace if VacuumTube's workspace is still focused.
+- A manual/HA focus change during startup or while waiting is respected
+  when observed; the helper does not force focus back after a user
+  switches away. It cannot detect a manual request to select the
+  already-focused workspace or every transient focus change between polls.
+- If no receiver window/HTTP server becomes available, the initial wait
+  is bounded (30 iterations with connection timeout); no workspace
+  switch is attempted. On timeout/stop the helper attempts restoration
+  but cannot restore if Sway is no longer reachable. It exits rather
+  than restarting or interfering with playback.
+
+The helper runs once per service start and leaves normal switching to
+manual controls/HA. Set `services.htmlDisplayVacuumTube.initializeVisible = false;`
+to disable it. The default is true for this experiment. MainPID continues
+to belong to Electron; the helper does not replace the process supervisor.
+
+After rebuilding, keep Chromium visible and restart the service:
 
 ~~~sh
 sw workspace number 1
 systemctl restart html-display-vacuumtube
+journalctl -u html-display-vacuumtube -f
+~~~
 
+Observe the startup switch and return; in a second shell poll status
+only (use the configured port):
+
+~~~sh
 while true; do
   printf '%s ' "$(date +%T)"
   curl --max-time 2 -s -o /dev/null -w '%{http_code}\n' \
-    http://192.168.10.157:18100/apps/YouTube
+    http://127.0.0.1:18100/apps/YouTube
   sleep 2
 done
 ~~~
 
-000 indicates no HTTP response; 404 means device server is reachable
-but application endpoint is unavailable; 200 means application endpoint
-responds. Test phone discovery and casting before showing workspace 2.
-If still 404, switch to workspace 2 and report whether it becomes 200.
-Then test cold boot and compare the idle CPU/GPU/memory overhead.
-If the experiment fails, restore backgroundThrottling = true and
-investigate other initialization approaches; no focus-switch workaround
-has been added.
+000 means no HTTP response; 404 means application endpoint unavailable;
+200 means application endpoint responds. Check workspace 1 is visible
+after 200 (`sw -t get_workspaces`), then test phone discovery/casting
+without switching manually. Reboot to test both network-online ordering
+and the one-time switch. Watch the journal for timeout or failed restore.
+
+Run the mocked readiness/restore tests with
+`python3 config/nixos/modules/vacuumtube-initialize-test.py` (bash, Python
+and jq required); actual Electron/Sway startup and cold boot remain
+appliance acceptance tests.
 
 ## MPRIS behavior (desktop and appliance)
 
@@ -713,6 +745,10 @@ change and is not needed for the initial integration.
   listener behavior in standalone Node.js tests.
 - [x] Prepare opt-in persistent receiver service, scoped firewall options
   and Sway rules; verify launcher in mocked tests.
+- [x] Observe boot network race and hidden-startup DIAL 404; command-line
+  and Electron background throttling experiments unsuccessful.
+- [ ] Verify bounded startup-only visibility helper on appliance, including
+  readiness, timeout and workspace restoration; confirm reboot.
 - [ ] Appliance acceptance of the service, including Nix build, fixed DIAL
   port and discovery across restarts/reboot, workspace placement, account
   setup and long-term reliability.
