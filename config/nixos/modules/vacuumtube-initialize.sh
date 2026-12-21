@@ -1,6 +1,10 @@
-# One-shot readiness workaround. Run alongside the service's main process
-# with its validated Sway socket. This is not a playback switching policy.
-pid="$1"
+# One-shot readiness workaround. Run as systemd ExecStartPost after the
+# main process has been started. This is not a playback switching policy.
+pid="${1:-}"
+if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]]; then
+    echo "VacuumTube initialization: missing or invalid MainPID" >&2
+    exit 0
+fi
 target="$VACUUMTUBE_WORKSPACE"
 url="http://127.0.0.1:$VACUUMTUBE_DIAL_PORT/apps/YouTube"
 previous=""
@@ -35,7 +39,34 @@ trap restore_workspace EXIT
 trap 'exit 0' TERM INT HUP
 
 # Leave manual/HA focus changes alone, including unnamed/unnumbered workspaces.
-initial=$(focused_workspace 2>/dev/null) || exit 0
+# ExecStartPost has its own environment; discover the currently active
+# compositor socket rather than relying on the launcher's exports.
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR="$runtime"
+shopt -s nullglob
+initial=""
+for ((attempt=0; attempt<30; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || exit 0
+    if [[ -z "${SWAYSOCK:-}" ]]; then
+        sockets=()
+        for sock in "$runtime"/sway-ipc.*.sock; do
+            if [[ -S "$sock" ]] && swaymsg -s "$sock" -r -t get_version >/dev/null 2>&1; then
+                sockets+=("$sock")
+            fi
+        done
+        if [[ ${#sockets[@]} -eq 1 ]]; then
+            export SWAYSOCK="${sockets[0]}"
+        fi
+    fi
+    if [[ -n "${SWAYSOCK:-}" ]] && initial=$(focused_workspace 2>/dev/null); then
+        break
+    fi
+    sleep 1
+done
+if [[ -z "$initial" ]]; then
+    echo "VacuumTube initialization: no focused workspace on an unambiguous Sway session" >&2
+    exit 0
+fi
 if [[ ! "$initial" =~ ^[1-9][0-9]*$ ]]; then
     echo "VacuumTube initialization: not on a numbered workspace; skipping focus workaround"
     exit 0
@@ -45,7 +76,8 @@ fi
 # Five successive 404s avoid switching during normal page initialization.
 hidden_404s=0
 needs_visibility=false
-for ((attempt=0; attempt<30; attempt++)); do
+startup_deadline=$((SECONDS + 75))
+for ((attempt=0; attempt<30 && SECONDS<startup_deadline; attempt++)); do
     kill -0 "$pid" 2>/dev/null || exit 0
     current=$(focused_workspace 2>/dev/null) || exit 0
     if [[ "$current" != "$initial" ]]; then
@@ -73,7 +105,7 @@ for ((attempt=0; attempt<30; attempt++)); do
             hidden_404s=0
         fi
     fi
-    sleep 1
+    sleep 2
 done
 
 if [[ "$needs_visibility" != true ]]; then
