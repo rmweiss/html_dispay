@@ -4,11 +4,12 @@
 and the N100 HTML Display appliance are substantially complete. Native
 casting, background playback, workspace control, audio arbitration and
 MPRIS identification/polling have been demonstrated. Long-term playback
-reliability and persistent DIAL firewall handling remain open. A standalone
-patched package is available for manual testing; no VacuumTube service,
-controller, imported NixOS module, permanent firewall rules, or changes to
-MPV have been implemented. The existing MPV controller remains the
-production player.
+reliability remains open. The fixed-port package test was reported to look
+good (individual restart logs were not retained). An opt-in, persistent
+NixOS receiver service is prepared for appliance acceptance; it is disabled
+by default. No MQTT controller, HA switching controls, or changes to MPV
+have been implemented. The existing MPV controller remains the production
+player.
 
 ## Motivation and proposed direction
 
@@ -190,7 +191,7 @@ than opening the entire ephemeral range. A tightly managed temporary rule
 limited to the trusted network is another option. TV-code pairing is not yet
 validated on the appliance.
 
-### Standalone patched package (pending appliance acceptance)
+### Standalone patched package
 
 The upstream 2.1.1 listener calls `server.listen(0, '0.0.0.0', ...)`.
 The local [patch](../config/nixos/modules/patches/vacuum-tube-fixed-dial-port.patch)
@@ -240,9 +241,9 @@ permanent wide-open port range.
 Source-level verification: the patch applied cleanly to the upstream
 v2.1.1 file and the patched HTTP listener passed standalone Node.js
 checks for unset/0, a fixed port, invalid values, and an occupied port
-(EADDRINUSE without dynamic fallback). The complete Nix derivation,
-Electron preload environment propagation and real DIAL discovery after
-restart are pending appliance testing. When upgrading, deliberately
+(EADDRINUSE without dynamic fallback). The appliance user subsequently reported the patched test looked good;
+individual build/listener/restart logs were not captured. Reconfirm the
+fixed port and discovery as part of the persistent-service acceptance test. When upgrading, deliberately
 advance the Nixpkgs pin (or pass an explicit pkgs argument), check patch
 application, rebuild and repeat the casting/restart tests. Remove the
 patch once an equivalent upstream feature is available.
@@ -256,6 +257,106 @@ Autoplay while casting has its own control in the phone's expanded
 queue panel. Turning off autoplay does not remove manually queued
 videos. Test natural end with an empty queue, both when casting and
 when playing directly on VacuumTube; previous tests started another video.
+
+## Optional persistent NixOS receiver (stage 1)
+
+The [VacuumTube module](../config/nixos/modules/vacuumtube.nix) is imported
+by the appliance configuration but defaults to disabled. The module uses
+the pinned patched package, runs as display under
+`html-display-vacuumtube.service`, restarts on process exit and follows the
+Sway system service lifecycle (without restarting Chromium). It waits for
+one live Sway IPC socket, one Wayland socket, session bus, PulseAudio socket,
+the loaded VacuumTube workspace assignment and the existing Chromium
+window before launching. It refuses to launch over a detected manual
+VacuumTube window. It uses exec so systemd's MainPID can identify the
+running Electron application once startup completes.
+
+The default profile reuses `/home/display/vacuumtube-test` to preserve
+the tested login/settings; a different private directory under
+`/home/display/` starts a separate profile. Do not run a manual instance
+using the same profile at the same time. The service sets the existing
+audio Takeover environment, native Wayland, fullscreen and fixed TCP
+18100. The existing Sway configuration assigns only the native app ID
+rocks.shy.VacuumTube to workspace 2 and requests no focus/fullscreen.
+No automatic workspace switching, playback control, MQTT integration,
+MPV arbitration or brightness changes are included.
+
+### Enable and test on the appliance
+
+Stop the manually launched VacuumTube before enabling. In
+`config/nixos/configuration.nix`, set:
+
+~~~nix
+services.htmlDisplayVacuumTube = {
+  enable = true;
+  # Default: profileDir = "/home/display/vacuumtube-test";
+  # Default: workspace = 2;
+  # Default: dialPort = 18100;
+  openFirewall = true; # Only on a trusted network.
+  # firewallInterface = "enp1s0"; # Substitute actual LAN interface.
+};
+~~~
+
+openFirewall defaults to false. When enabled, the module opens only UDP
+1900 and the selected TCP DIAL port; set firewallInterface to restrict
+the exceptions to the actual trusted LAN interface. Leaving
+firewallInterface null explicitly opens these ports globally when
+openFirewall is true. Alternatively leave openFirewall disabled and
+use the temporary test exceptions above. Never expose DIAL to an
+untrusted network.
+
+Use the existing deployment flow (`nixos-rebuild build` before
+`nixos-rebuild switch`). The existing Sway service intentionally does not
+restart on configuration changes, so reload the running compositor
+once to apply the workspace rule. Reuse the sw helper documented in
+the Sway section below:
+
+~~~sh
+sw reload
+systemctl restart html-display-vacuumtube
+journalctl -u html-display-vacuumtube -f
+~~~
+
+The launcher checks the loaded rule rather than focusing or moving the
+kiosk. If the reload has not happened, the launcher waits (up to 60
+attempts) and retries on failure. systemctl may report active while
+the launcher is still waiting; check the actual window/listener and
+journal. Manual `systemctl stop html-display-vacuumtube` does not restart
+it; `systemctl start html-display-vacuumtube` brings it back. Close a
+manual instance if the journal reports an existing matching window.
+
+Acceptance checklist:
+
+- Chromium stays visible on workspace 1 at service startup; VacuumTube
+  appears fullscreen on the configured workspace, with no focus takeover.
+- No new sign-in is required when reusing the test profile.
+- TCP 18100 and UDP 1900 are listening; phone discovery and casting work.
+- Background audio, pause/resume and manual workspace switching still work.
+- Stop/start and restart the service; verify listener and phone casting
+  work without reopening the firewall. Check MainPID after launch and its
+  MPRIS association.
+- Reboot with the module enabled; ensure the kiosk comes up visible and
+  VacuumTube is available once the session has started. Check service
+  recovery after a VacuumTube exit and (during a maintenance window)
+  an intentional Sway restart.
+- Disable the module to return to the previous service/firewall
+  configuration; reload Sway to remove its workspace rule.
+
+~~~sh
+systemctl status html-display-vacuumtube --no-pager
+systemctl show html-display-vacuumtube -p MainPID
+ss -ltnp | grep ':18100'
+ss -lunp | grep ':1900'
+sw -t get_tree
+sw -t get_workspaces
+~~~
+
+Validation in the development environment: launcher Bash syntax and
+mocked Sway/session tests pass (ready, workspace rule absent, duplicate
+VacuumTube window, ambiguous Wayland session). Run the repeatable tests
+with `python3 config/nixos/modules/vacuumtube-launch-test.py` (bash and jq
+required). Full Nix evaluation/build, window placement, firewall,
+service lifecycle and reboot acceptance must be verified on the appliance.
 
 ## MPRIS behavior (desktop and appliance)
 
@@ -470,17 +571,18 @@ yet. Hardware acceleration is enabled by default upstream but actual
 VA-API decoding, dropped frames, CPU/GPU and memory on the N100 require
 measurement; compare against MPV at equal resolution and frame rate.
 
-## Proposed integration (not implemented)
+## Proposed follow-on integration (controller not implemented)
 
 Keep the existing Chromium/TV/brightness services and MPV for arbitrary
 media. Add VacuumTube as an opt-in persistent YouTube receiver, initially
 with its own profile and controller, analogous to the independent MPV
 service rather than replacing it.
 
-1. Supervise the process as display in the graphical session while keeping
-   it independent of the kiosk control server. Preserve profile data,
-   process/cgroup identity and the exact MPRIS association; rediscover
-   on service or process restart.
+1. The opt-in stage-1 process supervisor runs as display in the graphical
+   session, independent of the kiosk control server; acceptance pending.
+   Preserve profile data, and in the future controller associate the
+   process/cgroup identity with the exact MPRIS service, rediscovering on
+   service or process restart.
 2. Publish observed playback state (Playing/Paused/Stopped mapped to
    playing/paused/idle), availability and reliable metadata through the
    existing MQTT/HA conventions, without inventing buffering metrics or
@@ -512,8 +614,8 @@ REST port 8081 and MQTT contract ([MPV controller](mpv-controller.md),
 replace:false semantics, local-file restrictions and HA-owned brightness.
 Home Assistant's built-in MQTT discovery does not support media_player;
 use the existing sensor/command or template-media-player pattern if
-needed. Preserve MPV by default. A standalone service and coordinator do
-not exist yet. Dedicated external Unix IPC would require an upstream
+needed. Preserve MPV by default. The standalone receiver service is prepared; the controller and shared
+coordinator do not exist yet. Dedicated external Unix IPC would require an upstream
 change and is not needed for the initial integration.
 
 ### Test and implementation backlog
@@ -532,12 +634,14 @@ change and is not needed for the initial integration.
 - [ ] Verify hardware decoding and performance.
 - [x] Prepare pinned standalone fixed-DIAL-port package override and verify
   listener behavior in standalone Node.js tests.
-- [ ] Build and test the patched NixOS package, including stable DIAL port
-  and phone discovery across restart; determine safe persistent firewall
-  and account/profile setup; test reliability across multiple sessions.
-- [ ] Design the optional service/controller, MQTT entities and explicit
-  workspace controls; test HA-owned switching, including manual override,
-  timeout/debounce and restart recovery. No implementation in this document.
+- [x] Prepare opt-in persistent receiver service, scoped firewall options
+  and Sway rules; verify launcher in mocked tests.
+- [ ] Appliance acceptance of the service, including Nix build, fixed DIAL
+  port and discovery across restarts/reboot, workspace placement, account
+  setup and long-term reliability.
+- [ ] Implement the separate MQTT controller and explicit workspace
+  controls; test HA-owned switching, manual override, timeout/debounce
+  and restart recovery.
 
 ## Upstream references
 
