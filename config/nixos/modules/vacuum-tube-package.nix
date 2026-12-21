@@ -7,6 +7,5 @@
 pkgs.vacuum-tube.overrideAttrs (old: {
   patches = (old.patches or [ ]) ++ [
     ./patches/vacuum-tube-fixed-dial-port.patch
-    ./patches/vacuum-tube-background-throttling.patch
   ];
 })
