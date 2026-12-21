@@ -7,6 +7,11 @@ let
     runtimeInputs = [ pkgs.coreutils pkgs.sway pkgs.jq ];
     text = builtins.readFile ./vacuumtube-launch.sh;
   };
+  initializer = pkgs.writeShellApplication {
+    name = "html-display-vacuumtube-initialize";
+    runtimeInputs = [ pkgs.coreutils pkgs.sway pkgs.jq pkgs.curl ];
+    text = builtins.readFile ./vacuumtube-initialize.sh;
+  };
   firewallPorts = {
     allowedTCPPorts = [ cfg.dialPort ];
     allowedUDPPorts = [ 1900 ];
@@ -17,7 +22,7 @@ in {
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./vacuum-tube-package.nix { system = pkgs.stdenv.hostPlatform.system; };
-      description = "VacuumTube package with the fixed DIAL port and optional background throttling patches.";
+      description = "VacuumTube package with the fixed DIAL port patch.";
     };
     profileDir = lib.mkOption {
       type = lib.types.str;
@@ -34,10 +39,10 @@ in {
       default = 18100;
       description = "Fixed unprivileged DIAL HTTP port.";
     };
-    backgroundThrottling = lib.mkOption {
+    initializeVisible = lib.mkOption {
       type = lib.types.bool;
-      default = false;
-      description = "Electron background throttling. Disabled for the persistent receiver to test initialization on a hidden Sway workspace; set true to restore the upstream behavior.";
+      default = true;
+      description = "Allow one brief startup-only workspace switch if the hidden YouTube DIAL endpoint stays at 404, restoring focus after readiness or timeout. Disable to keep focus entirely manual.";
     };
     openFirewall = lib.mkEnableOption "DIAL discovery and HTTP firewall exceptions on a trusted network";
     firewallInterface = lib.mkOption {
@@ -83,7 +88,7 @@ in {
           VACUUMTUBE_PROFILE_DIR = cfg.profileDir;
           VACUUMTUBE_WORKSPACE = toString cfg.workspace;
           VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
-          VACUUMTUBE_BACKGROUND_THROTTLING = if cfg.backgroundThrottling then "1" else "0";
+          VACUUMTUBE_INIT_HELPER = lib.optionalString cfg.initializeVisible "${initializer}/bin/html-display-vacuumtube-initialize";
         };
         serviceConfig = {
           Type = "simple";
