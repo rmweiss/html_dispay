@@ -322,9 +322,9 @@ journalctl -u html-display-vacuumtube -f
 
 The launcher checks the loaded rule rather than focusing or moving the
 kiosk. If the reload has not happened, the launcher waits (up to 60
-attempts) and retries on failure. systemctl may report active while
-the launcher is still waiting; check the actual window/listener and
-journal. Manual `systemctl stop html-display-vacuumtube` does not restart
+attempts) and retries on failure. When initialization is enabled, systemd
+may report activating while waiting for readiness; check the actual
+window/listener and journal. Manual `systemctl stop html-display-vacuumtube` does not restart
 it; `systemctl start html-display-vacuumtube` brings it back. Close a
 manual instance if the journal reports an existing matching window.
 
@@ -396,7 +396,7 @@ and --disable-backgrounding-occluded-windows via flags.txt did not solve
 this behavior. Restore the pre-test flags file (if one existed), or
 remove only these experimental entries before the next test.
 
-### Startup-only visibility workaround (pending appliance test)
+### Startup-only visibility workaround (boot acceptance pending)
 
 The experimental Electron BrowserWindow backgroundThrottling: false
 patch also failed: the application endpoint remained 404 until workspace
@@ -406,13 +406,23 @@ If backgroundThrottling was explicitly set in the local NixOS config,
 remove that now-obsolete option. The actual compositor/rendering cause
 remains unproven.
 
-As a practical workaround, the launcher starts a bounded
+As a practical workaround, a bounded
 [initialization helper](../config/nixos/modules/vacuumtube-initialize.sh)
-in the same service cgroup, then execs VacuumTube as before. The helper
-inherits the validated Sway socket; it verifies the Sway window matches
-the service's starting process PID and configured workspace. It probes
-the local DIAL endpoint using HTTP status only, never logging the XML
-body (which can contain session identifiers).
+runs once as a systemd ExecStartPost command, after a three-second delay.
+The initial background-child invocation exited without logging on the
+appliance, but the same helper succeeded when run manually against the
+existing process. A temporary systemd ExecStartPost override then
+successfully performed the entire sequence automatically: at 19:37:37
+it showed workspace 2 (404), at 19:37:38 DIAL was ready, and it restored
+workspace 1 before systemd reported the receiver started. The permanent
+module now uses that approach with dynamic Sway socket discovery;
+the appliance's actual reboot behavior still needs verification.
+
+The helper discovers a single live Sway socket if none was supplied,
+verifies that the assigned workspace contains the window whose PID
+matches systemd's MainPID, and probes the local DIAL endpoint using HTTP
+status only. It never logs the XML body (which can contain session
+identifiers). The launcher still execs Electron as the main process.
 
 - If the endpoint responds 200, no workspace switch is made.
 - After five consecutive 404 responses with the identified window
@@ -426,15 +436,28 @@ body (which can contain session identifiers).
   switches away. It cannot detect a manual request to select the
   already-focused workspace or every transient focus change between polls.
 - If no receiver window/HTTP server becomes available, the initial wait
-  is bounded (30 iterations with connection timeout); no workspace
+  is bounded (30 socket-discovery attempts and then 30 readiness attempts
+  with connection timeout and two-second sleep, capped at 75 seconds);
+  no workspace
   switch is attempted. On timeout/stop the helper attempts restoration
   but cannot restore if Sway is no longer reachable. It exits rather
   than restarting or interfering with playback.
 
 The helper runs once per service start and leaves normal switching to
 manual controls/HA. Set `services.htmlDisplayVacuumTube.initializeVisible = false;`
-to disable it. The default is true for this experiment. MainPID continues
-to belong to Electron; the helper does not replace the process supervisor.
+to disable it. The default is true. MainPID continues to belong to Electron; the helper
+is a systemd post-start control process, not the process supervisor. The
+service can report activating until the bounded helper completes; the
+unit's startup timeout is 180 seconds. A helper command error is not
+itself fatal to the receiver.
+
+Before deploying, remove the temporary runtime override from the diagnosis
+(if it exists) so the initialization isn't invoked twice:
+
+~~~sh
+rm -f /run/systemd/system/html-display-vacuumtube.service.d/90-initialize-test.conf
+systemctl daemon-reload
+~~~
 
 After rebuilding, keep Chromium visible and restart the service:
 
