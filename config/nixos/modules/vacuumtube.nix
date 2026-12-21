@@ -88,7 +88,6 @@ in {
           VACUUMTUBE_PROFILE_DIR = cfg.profileDir;
           VACUUMTUBE_WORKSPACE = toString cfg.workspace;
           VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
-          VACUUMTUBE_INIT_HELPER = lib.optionalString cfg.initializeVisible "${initializer}/bin/html-display-vacuumtube-initialize";
         };
         serviceConfig = {
           Type = "simple";
@@ -97,6 +96,13 @@ in {
           WorkingDirectory = "/home/display";
           UMask = "0077";
           ExecStart = "${launcher}/bin/html-display-vacuumtube-launch";
+          # Run the workaround as a tracked systemd post-start command, not
+          # an untracked child of the exec'ing Electron launcher.
+          ExecStartPost = lib.optionals cfg.initializeVisible [
+            "${pkgs.coreutils}/bin/sleep 3"
+            "-${initializer}/bin/html-display-vacuumtube-initialize $MAINPID"
+          ];
+          TimeoutStartSec = "180s";
           Restart = "always";
           RestartSec = "5s";
           KillMode = "control-group";
