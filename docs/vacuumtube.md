@@ -359,6 +359,82 @@ with `python3 config/nixos/modules/vacuumtube-launch-test.py` (bash and jq
 required). Full Nix evaluation/build, window placement, firewall,
 service lifecycle and reboot acceptance must be verified on the appliance.
 
+### Boot and hidden startup diagnostics
+
+The first service activation succeeded: systemd/MainPID matched the
+Sway window PID, workspace assignment worked, and TCP 18100 was bound
+by an Electron renderer in the service cgroup. Restarting with workspace
+1 focused left Chromium visible. On the first reboot, however, the
+service was active but the initial YouTube TV load failed with
+ERR_INTERNET_DISCONNECTED. NetworkManager had just started. A manual
+restart after Wi-Fi connected restored the DIAL listeners.
+
+The service now pulls in and orders after network-online.target.
+NetworkManager-wait-online.service was enabled but inactive on the
+failed boot, since the original service only ordered after network.target.
+This addresses initial interface startup, not guaranteed DNS/Internet
+reachability or recovery from later outages. Reboot acceptance remains
+pending; a failed page load may still require recovery.
+
+After the manual restart, the phone did not list the receiver even
+though TCP 18100 and UDP 1900 were listening and configured firewall
+exceptions were present. The appliance had joined SSDP multicast on
+wlo1. Packet capture confirmed incoming M-SEARCH and correct unicast
+replies advertising the fixed port. The phone browser could retrieve
+the XML device description. The /apps/YouTube endpoint initially
+returned 404, then 200 with running state after displaying the
+VacuumTube workspace; the phone then listed the receiver. A controlled
+restart with Chromium visible reproduced the 404-to-200 transition on
+switching to workspace 2. Thus the device description and SSDP listener
+alone are insufficient readiness checks. The likely issue is hidden
+window initialization, not the port patch or firewall.
+
+Adding --disable-renderer-backgrounding, --disable-background-timer-throttling
+and --disable-backgrounding-occluded-windows via flags.txt did not solve
+this behavior. Restore the pre-test flags file (if one existed), or
+remove only these experimental entries before the next test.
+
+### Experimental Electron window setting
+
+The [background throttling patch](../config/nixos/modules/patches/vacuum-tube-background-throttling.patch)
+adds an optional VACUUMTUBE_BACKGROUND_THROTTLING=0 environment variable
+to the BrowserWindow webPreferences (backgroundThrottling: false).
+Standalone launches retain Electron's default behavior when the variable
+is unset. The persistent receiver sets it to 0 by default; set
+services.htmlDisplayVacuumTube.backgroundThrottling = true to restore
+the upstream setting. See [Electron WebPreferences](https://www.electronjs.org/docs/latest/api/structures/web-preferences).
+This may increase resource use while hidden. It is an experimental
+fix for the observed startup issue; there is no automatic workspace
+switching in the service.
+
+The patch applies against upstream v2.1.1, passes Node.js syntax and
+environment-default checks; the actual effect in Electron/Sway remains
+untested. After deploying, keep Chromium visible, restart the service,
+and observe the application status (substitute the appliance LAN address
+and configured port). Do not publish the DIAL response body, which can
+contain session identifiers:
+
+~~~sh
+sw workspace number 1
+systemctl restart html-display-vacuumtube
+
+while true; do
+  printf '%s ' "$(date +%T)"
+  curl --max-time 2 -s -o /dev/null -w '%{http_code}\n' \
+    http://192.168.10.157:18100/apps/YouTube
+  sleep 2
+done
+~~~
+
+000 indicates no HTTP response; 404 means device server is reachable
+but application endpoint is unavailable; 200 means application endpoint
+responds. Test phone discovery and casting before showing workspace 2.
+If still 404, switch to workspace 2 and report whether it becomes 200.
+Then test cold boot and compare the idle CPU/GPU/memory overhead.
+If the experiment fails, restore backgroundThrottling = true and
+investigate other initialization approaches; no focus-switch workaround
+has been added.
+
 ## MPRIS behavior (desktop and appliance)
 
 Electron appears as chromium.instance<PID>, not VacuumTube. Multiple
