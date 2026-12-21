@@ -1,4 +1,4 @@
-# Optional persistent YouTube receiver; no media controller or switching policy.
+# Optional persistent YouTube receiver and independent MQTT controller; no switching policy.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.htmlDisplayVacuumTube;
@@ -12,6 +12,7 @@ let
     runtimeInputs = [ pkgs.coreutils pkgs.sway pkgs.jq pkgs.curl ];
     text = builtins.readFile ./vacuumtube-initialize.sh;
   };
+  mqttPython = pkgs.python3.withPackages (ps: [ ps.dbus-python ps.paho-mqtt ]);
   firewallPorts = {
     allowedTCPPorts = [ cfg.dialPort ];
     allowedUDPPorts = [ 1900 ];
@@ -43,6 +44,19 @@ in {
       type = lib.types.bool;
       default = true;
       description = "Allow one brief startup-only workspace switch if the hidden YouTube DIAL endpoint stays at 404, restoring focus after readiness or timeout. Disable to keep focus entirely manual.";
+    };
+    mqtt = {
+      enable = lib.mkEnableOption "independent VacuumTube MPRIS/MQTT controller";
+      broker = lib.mkOption {
+        type = lib.types.str;
+        default = "tcp://192.168.10.12:1883";
+        description = "Trusted MQTT broker (TCP without authentication).";
+      };
+      prefix = lib.mkOption {
+        type = lib.types.str;
+        default = "html-display/vacuumtube";
+        description = "Separate MQTT topic prefix for VacuumTube; must not conflict with MPV.";
+      };
     };
     openFirewall = lib.mkEnableOption "DIAL discovery and HTTP firewall exceptions on a trusted network";
     firewallInterface = lib.mkOption {
@@ -111,6 +125,43 @@ in {
         unitConfig.StartLimitIntervalSec = 0;
       };
     }
+    (lib.mkIf cfg.mqtt.enable {
+      assertions = [
+        {
+          assertion = lib.hasPrefix "tcp://" cfg.mqtt.broker;
+          message = "VacuumTube MQTT broker must use tcp://host[:port].";
+        }
+        {
+          assertion = cfg.mqtt.prefix != (config.services.htmlDisplayMPV.mqttPrefix or "html-display/mpv");
+          message = "VacuumTube MQTT prefix must differ from MPV.";
+        }
+      ];
+      systemd.services.html-display-vacuumtube-controller = {
+        description = "Independent HTML Display VacuumTube MPRIS MQTT controller";
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
+        # Deliberately not PartOf/Requires the receiver or Sway: report
+        # receiver/MPRIS unavailability and rediscover after their restart.
+        environment = {
+          VACUUMTUBE_MQTT_BROKER = cfg.mqtt.broker;
+          VACUUMTUBE_MQTT_PREFIX = cfg.mqtt.prefix;
+          VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
+          PYTHONDONTWRITEBYTECODE = "1";
+        };
+        serviceConfig = {
+          Type = "simple";
+          User = "display";
+          Group = "users";
+          UMask = "0077";
+          ExecStart = "${mqttPython}/bin/python3 ${./vacuumtube-mqtt/controller.py}";
+          Restart = "always";
+          RestartSec = "3s";
+          KillMode = "control-group";
+          TimeoutStopSec = "15s";
+        };
+      };
+    })
     (lib.mkIf (cfg.openFirewall && cfg.firewallInterface == null) {
       networking.firewall = firewallPorts;
     })
