@@ -17,7 +17,7 @@ in {
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./vacuum-tube-package.nix { system = pkgs.stdenv.hostPlatform.system; };
-      description = "VacuumTube package with the fixed DIAL port patch.";
+      description = "VacuumTube package with the fixed DIAL port and optional background throttling patches.";
     };
     profileDir = lib.mkOption {
       type = lib.types.str;
@@ -33,6 +33,11 @@ in {
       type = lib.types.ints.between 1024 65535;
       default = 18100;
       description = "Fixed unprivileged DIAL HTTP port.";
+    };
+    backgroundThrottling = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Electron background throttling. Disabled for the persistent receiver to test initialization on a hidden Sway workspace; set true to restore the upstream behavior.";
     };
     openFirewall = lib.mkEnableOption "DIAL discovery and HTTP firewall exceptions on a trusted network";
     firewallInterface = lib.mkOption {
@@ -59,7 +64,10 @@ in {
       systemd.services.html-display-vacuumtube = {
         description = "Persistent HTML Display VacuumTube receiver";
         wantedBy = [ "html-display-sway.service" ];
-        after = [ "html-display-sway.service" "network.target" ];
+        # network.target only means NetworkManager has started; the first
+        # YouTube request failed during a Wi-Fi boot before connectivity.
+        wants = [ "network-online.target" ];
+        after = [ "html-display-sway.service" "network-online.target" ];
         bindsTo = [ "html-display-sway.service" ];
         partOf = [ "html-display-sway.service" ];
         # Wait for the graphical session in the launcher, including when
@@ -75,6 +83,7 @@ in {
           VACUUMTUBE_PROFILE_DIR = cfg.profileDir;
           VACUUMTUBE_WORKSPACE = toString cfg.workspace;
           VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
+          VACUUMTUBE_BACKGROUND_THROTTLING = if cfg.backgroundThrottling then "1" else "0";
         };
         serviceConfig = {
           Type = "simple";
