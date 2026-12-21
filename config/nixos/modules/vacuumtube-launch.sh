@@ -43,11 +43,6 @@ if [[ "$ready" != true ]]; then
 fi
 
 install -d -m 0700 -- "$VACUUMTUBE_PROFILE_DIR"
-if [[ -n "${VACUUMTUBE_INIT_HELPER:-}" ]]; then
-    # Pass our PID, which is unchanged by the exec below. The bounded helper
-    # stays in the service cgroup and never manages playback or the main PID.
-    "$VACUUMTUBE_INIT_HELPER" "$" &
-fi
 # Keep MainPID associated with the application, not a polling shell.
 exec "$VACUUMTUBE_BINARY" --ozone-platform=wayland \
     --portable="$VACUUMTUBE_PROFILE_DIR" --fullscreen
