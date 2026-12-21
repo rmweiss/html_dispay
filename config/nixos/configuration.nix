@@ -6,6 +6,7 @@
     /etc/nixos/hardware-configuration.nix
     ./modules/tv.nix
     ./modules/mpv.nix
+    ./modules/vacuumtube.nix
   ];
 
   # Boot loader
@@ -146,6 +147,13 @@
     for_window [app_id="chromium"] fullscreen enable
     for_window [class="Chromium-browser"] fullscreen enable
     for_window [class="chromium"] fullscreen enable
+
+    ${lib.optionalString config.services.htmlDisplayVacuumTube.enable ''
+      # VacuumTube stays on its dedicated workspace; HA/manual controls switch focus.
+      assign [app_id="^rocks[.]shy[.]VacuumTube$"] workspace number ${toString config.services.htmlDisplayVacuumTube.workspace}
+      no_focus [app_id="^rocks[.]shy[.]VacuumTube$"]
+      for_window [app_id="^rocks[.]shy[.]VacuumTube$"] fullscreen enable
+    ''}
   '';
 
   systemd.services.html-display-sway = {
@@ -205,6 +213,14 @@
     # Private, manually maintained yt-dlp cookie export. Do not put its
     # contents in Nix/Git; only the path is stored in this configuration.
     youtubeCookiesFile = "/home/display/youtube-cookies.txt";
+  };
+
+  # Opt-in persistent receiver. When enabling, reload Sway once so the
+  # workspace assignment is active before the service launches.
+  services.htmlDisplayVacuumTube = {
+    enable = false;
+    # openFirewall = true; # only on a trusted network
+    # firewallInterface = "enp1s0"; # set to the appliance's LAN interface
   };
 
   systemd.services.html-display-server = {
