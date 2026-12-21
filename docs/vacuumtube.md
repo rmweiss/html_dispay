@@ -7,8 +7,11 @@ MPRIS identification/polling have been demonstrated. Long-term playback
 reliability remains open. The fixed-port package test was reported to look
 good (individual restart logs were not retained). An opt-in, persistent
 NixOS receiver service is prepared for appliance acceptance; it is disabled
-by default. No MQTT controller, HA switching controls, or changes to MPV
-have been implemented. The existing MPV controller remains the production
+by default. Cold boot was subsequently verified on the N100: VacuumTube
+was briefly visible, Chromium was restored, and casting started with
+audio while hidden. The optional [MQTT controller](vacuumtube-mqtt.md)
+is now prepared for appliance acceptance; HA workspace controls and MPV
+arbitration are not implemented. MPV remains the production general-media
 player.
 
 ## Motivation and proposed direction
@@ -281,8 +284,9 @@ audio Takeover environment, native Wayland, fullscreen and fixed TCP
 rocks.shy.VacuumTube to workspace 2 and requests no focus/fullscreen.
 A bounded, configurable startup-only visibility workaround may briefly
 show the receiver if hidden DIAL initialization stalls (see below). No
-playback-triggered workspace switching, playback control, MQTT integration,
-MPV arbitration or brightness changes are included.
+playback-triggered workspace switching, MPV arbitration or brightness
+changes are included. The optional independent MQTT controller provides
+state and transport controls; see [controller documentation](vacuumtube-mqtt.md).
 
 ### Enable and test on the appliance
 
@@ -703,7 +707,7 @@ yet. Hardware acceleration is enabled by default upstream but actual
 VA-API decoding, dropped frames, CPU/GPU and memory on the N100 require
 measurement; compare against MPV at equal resolution and frame rate.
 
-## Proposed follow-on integration (controller not implemented)
+## Follow-on integration (MQTT controller prepared)
 
 Keep the existing Chromium/TV/brightness services and MPV for arbitrary
 media. Add VacuumTube as an opt-in persistent YouTube receiver, initially
@@ -746,8 +750,8 @@ REST port 8081 and MQTT contract ([MPV controller](mpv-controller.md),
 replace:false semantics, local-file restrictions and HA-owned brightness.
 Home Assistant's built-in MQTT discovery does not support media_player;
 use the existing sensor/command or template-media-player pattern if
-needed. Preserve MPV by default. The standalone receiver service is prepared; the controller and shared
-coordinator do not exist yet. Dedicated external Unix IPC would require an upstream
+needed. Preserve MPV by default. The standalone receiver and optional MQTT controller are prepared; the
+shared coordinator does not exist yet. Dedicated external Unix IPC would require an upstream
 change and is not needed for the initial integration.
 
 ### Test and implementation backlog
@@ -770,14 +774,15 @@ change and is not needed for the initial integration.
   and Sway rules; verify launcher in mocked tests.
 - [x] Observe boot network race and hidden-startup DIAL 404; command-line
   and Electron background throttling experiments unsuccessful.
-- [ ] Verify bounded startup-only visibility helper on appliance, including
-  readiness, timeout and workspace restoration; confirm reboot.
-- [ ] Appliance acceptance of the service, including Nix build, fixed DIAL
-  port and discovery across restarts/reboot, workspace placement, account
-  setup and long-term reliability.
-- [ ] Implement the separate MQTT controller and explicit workspace
-  controls; test HA-owned switching, manual override, timeout/debounce
-  and restart recovery.
+- [x] Verify permanent startup visibility helper and cold reboot: brief
+  switch, Chromium restored, phone casting audible while hidden; fixed
+  DIAL firewall and network startup worked.
+- [ ] Exercise startup timeout/manual override on appliance and confirm
+  long-term playback reliability.
+- [x] Implement optional independent MQTT controller and offline tests.
+- [ ] Verify actual MQTT/HA entities, transport, receiver/controller
+  restart and competing kiosk MPRIS; add explicit workspace controls
+  and test HA-owned switching policy.
 
 ## Upstream references
 
