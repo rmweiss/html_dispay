@@ -16,7 +16,7 @@ in {
     enable = lib.mkEnableOption "persistent VacuumTube YouTube receiver";
     package = lib.mkOption {
       type = lib.types.package;
-      default = import ./vacuum-tube-package.nix { };
+      default = import ./vacuum-tube-package.nix { system = pkgs.stdenv.hostPlatform.system; };
       description = "VacuumTube package with the fixed DIAL port patch.";
     };
     profileDir = lib.mkOption {
