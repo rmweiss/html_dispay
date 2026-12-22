@@ -23,7 +23,7 @@ in {
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./vacuum-tube-package.nix { system = pkgs.stdenv.hostPlatform.system; };
-      description = "VacuumTube package with the fixed DIAL port patch.";
+      description = "VacuumTube package with the fixed DIAL port and screensaver state patches.";
     };
     profileDir = lib.mkOption {
       type = lib.types.str;
@@ -100,6 +100,7 @@ in {
           PULSE_SINK = "html-display-takeover";
           VACUUMTUBE_BINARY = "${cfg.package}/bin/VacuumTube";
           VACUUMTUBE_PROFILE_DIR = cfg.profileDir;
+          VACUUMTUBE_SCREENSAVER_STATE = "/run/html-display-vacuumtube/screensaver";
           VACUUMTUBE_WORKSPACE = toString cfg.workspace;
           VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
         };
@@ -109,6 +110,8 @@ in {
           Group = "users";
           WorkingDirectory = "/home/display";
           UMask = "0077";
+          RuntimeDirectory = "html-display-vacuumtube";
+          RuntimeDirectoryMode = "0700";
           ExecStart = "${launcher}/bin/html-display-vacuumtube-launch";
           # Run the workaround as a tracked systemd post-start command, not
           # an untracked child of the exec'ing Electron launcher.
@@ -146,6 +149,7 @@ in {
         environment = {
           VACUUMTUBE_MQTT_BROKER = cfg.mqtt.broker;
           VACUUMTUBE_MQTT_PREFIX = cfg.mqtt.prefix;
+          VACUUMTUBE_SCREENSAVER_STATE = "/run/html-display-vacuumtube/screensaver";
           VACUUMTUBE_DIAL_PORT = toString cfg.dialPort;
           PYTHONDONTWRITEBYTECODE = "1";
         };
