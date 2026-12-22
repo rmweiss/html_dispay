@@ -1,0 +1,48 @@
+diff --git a/src/preload/modules/screensaver.js b/src/preload/modules/screensaver.js
+--- a/src/preload/modules/screensaver.js
++++ b/src/preload/modules/screensaver.js
+@@ -6,6 +6,24 @@
+     let idleTimer = null;
+     let isDimmed = false;
+ 
++    // Optional local state signal for the HTML Display controller.
++    // The service provides a private runtime directory, not a network endpoint.
++    const statePath = process.env.VACUUMTUBE_SCREENSAVER_STATE
++    function reportState() {
++        if (!statePath) return;
++        const fs = require('fs')
++        const temporary = statePath + '.' + process.pid + '.' + require('crypto').randomUUID() + '.tmp'
++        try {
++            fs.writeFileSync(temporary, isDimmed ? 'ON' : 'OFF', { mode: 0o600 })
++            fs.renameSync(temporary, statePath)
++        } catch (err) {
++            try { fs.unlinkSync(temporary) } catch (_) {}
++            console.warn('[Screensaver] Could not report state:', err.message)
++        }
++    }
++
++    reportState()
++
+     const overlay = document.createElement('div')
+     overlay.id = 'vt-screensaver-overlay'
+     Object.assign(overlay.style, {
+@@ -37,6 +55,7 @@
+         if (isDimmed) {
+             overlay.style.opacity = '0'
+             isDimmed = false;
++            reportState()
+         }
+     }
+ 
+@@ -51,7 +70,10 @@
+ 
+         const dimPercent = Math.max(0, Math.min(100, Number(config.screensaver_dim_percentage) || 75))
+         overlay.style.opacity = String(dimPercent / 100);
+-        isDimmed = true;
++        if (!isDimmed) {
++            isDimmed = true;
++            reportState()
++        }
+     }
+ 
+     function resetTimer() {
