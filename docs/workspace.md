@@ -49,6 +49,38 @@ It ignores retained commands on subscription and does not restore or switch
 workspaces on startup or MQTT reconnect. Keep the MQTT broker on a trusted
 network, as for the other HTML Display commands.
 
+## Administrative shortcut
+
+The appliance configuration installs `sw`, a wrapper for `swaymsg` that
+runs as the display user (using sudo when called by root or another authorized
+user) and locates the active Sway IPC socket. It works from SSH without
+manually exporting SWAYSOCK or XDG_RUNTIME_DIR. It refuses to run if zero or
+multiple live compositor sockets are found.
+
+```sh
+sw -t get_workspaces
+sw -t get_tree
+sw workspace number 2
+sw workspace number 1
+```
+
+## Troubleshooting a missing selector option
+
+If Home Assistant only offers Chromium, inspect the evaluated configuration:
+
+```sh
+nixos-option services.htmlDisplayVacuumTube.enable
+nixos-option services.htmlDisplayWorkspace.options
+systemctl show html-display-server -p ExecStart --value
+```
+
+If the receiver is enabled, the default workspace options should contain
+both Chromium and VacuumTube. If the evaluated options and running ExecStart
+are correct, inspect the MQTT discovery payload on
+`homeassistant/device/html-display/config` (component `cmps.workspace.options`).
+Restart html-display-server to republish discovery if necessary. An explicit
+override of services.htmlDisplayWorkspace.options replaces the defaults.
+
 ## Appliance verification
 
 1. Merge and pull the change, run nixos-rebuild build, then nixos-rebuild switch.
