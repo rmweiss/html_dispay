@@ -2,8 +2,9 @@
 
 **Status:** stage 1 receiver confirmed on the N100 after cold boot, including
 brief visibility initialization, return to Chromium, and casting with audio
-while hidden. The optional stage 2 controller is implemented but its real
-D-Bus/MQTT and HA behavior needs appliance acceptance. See the
+while hidden. The stage 2 MPRIS/MQTT controller and HA workspace switching were confirmed
+on the appliance. The screensaver and clean-exit signals below are new and
+require appliance acceptance. See the
 [VacuumTube evaluation](vacuumtube.md).
 
 The receiver remains managed by html-display-vacuumtube.service.
@@ -94,9 +95,12 @@ Default prefix: html-display/vacuumtube.
 | /position/state | seconds, empty when unknown or idle |
 | /duration/state | seconds, empty when unknown or idle |
 | /video_active/state | ON playing/paused, OFF idle, empty when unavailable |
+| /screensaver/availability | online if the patched module reports state for the current service; offline otherwise |
+| /screensaver/state | ON while dimmed, OFF while undimmed, empty when unavailable |
+| /application/event | non-retained JSON event with event_type clean_exit during a successful automatic restart |
 | /playback/set | play (or resume), pause, stop; do **not** retain commands |
 
-State and HA discovery are retained. State changes are published with QoS 1;
+State and HA discovery are retained; application events are not retained or replayed. State changes are published with QoS 1;
 unchanged values are suppressed; on reconnect the controller clears its
 publication cache, marks stale data unavailable, republishes discovery and
 fresh status, then marks availability online. Replayed retained commands
@@ -124,6 +128,69 @@ As with [MPV](home-assistant-mpv.md), a template media player can be
 added later if desired. Use the playback sensor, not receiver_ready,
 for future visibility automations. No workspace policy is built into
 this controller.
+
+## Screensaver and clean exit
+
+Phone D-pad navigation was confirmed to reset VacuumTube's built-in
+screensaver timer (Dec 22, 2026). The receiver's existing screensaver module
+now reports its dim/undim transitions to a private, atomically replaced
+runtime file. The controller reads the file only while the receiver is
+active. It is cleared on launch and removed with the service runtime
+directory. No new listening port or input capture is needed. A custom
+unpatched VacuumTube package leaves the sensor unavailable.
+
+Home Assistant discovers **screensaver** (binary sensor), independent of
+MPRIS. Enable the screensaver and set its timeout in VacuumTube settings;
+the signal follows that exact built-in behavior, including video previews
+and pause handling. The binary sensor is ON when the overlay is activated,
+OFF when it is inactive. Trigger on OFF -> ON, with a condition that the
+HTML Display Workspace selector is currently VacuumTube. An inactive
+workspace can also become idle; do not switch away from other applications.
+
+Home Assistant also discovers **application_exited** (event entity).
+Pressing Back repeatedly on the casting remote was observed to cause a
+successful exit and automatic five-second restart. The controller detects
+systemd's auto-restart substate with Result=success, ExecMainCode=CLD_EXITED
+and ExecMainStatus=0, and emits clean_exit once per observed monotonic exit
+timestamp. This is a best-effort live indication, not proof of user intent:
+other clean self-exits can also qualify, and a short or missed restart
+window or broker outage can lose an event. Explicit systemctl stops/restarts
+and nonzero crashes are not intended to qualify. Events are non-retained
+and not queued for future reconnects.
+
+Use an MQTT trigger on html-display/vacuumtube/application/event (JSON
+event_type clean_exit), or a State trigger on the discovered event entity
+with a condition that its event_type attribute is clean_exit. For a state
+trigger exclude unknown/unavailable old or new state to avoid availability
+transitions. Also require the Workspace selector to currently be VacuumTube.
+The existing receiver restart and DIAL initialization helper are unchanged.
+Do not treat the receiver's startup/readiness transition as a request to
+show its workspace.
+
+### Additional signal tests
+
+1. Temporarily disable the existing immediate playback-stop workspace
+   automation. Set VacuumTube's screensaver timeout to one minute.
+2. With VacuumTube visible and no video preview playing, navigate using
+   the phone. Confirm screensaver stays OFF until one minute of inactivity,
+   then changes to ON. Press a direction button and confirm OFF again.
+3. While playing, verify the screensaver does not activate. Verify its state
+   remains available even if no MPRIS player exists on the menu.
+4. While on workspace 2, press Back until exiting; inspect the application
+   event and service log. Confirm exactly one clean_exit indication, the
+   existing five-second restart and successful DIAL recovery.
+5. Check an administrative restart and stop/start do not produce the event.
+   Check a controller restart or MQTT reconnect does not replay the event.
+6. Enable Home Assistant return automations and verify they only return to
+   Chromium when VacuumTube was the selected workspace.
+
+Inspect just the new topics:
+
+~~~sh
+mosquitto_sub -h 192.168.10.12 -v \
+  -t 'html-display/vacuumtube/screensaver/#' \
+  -t 'html-display/vacuumtube/application/event'
+~~~
 
 ## Acceptance
 
