@@ -35,6 +35,7 @@ class Snapshot:
     duration: str = ""
     player_pid: int = 0
     player_owner: str = ""
+    screensaver: bool | None = None
 
 
 def text(value):
@@ -90,11 +91,32 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def clean_restart_timestamp(substate, props):
+    # CLD_EXITED (1) with status zero, in the automatic restart delay.
+    # A manual stop/restart or crash is not an intentional-exit indication.
+    if (substate == "auto-restart" and props.get("Result") == "success"
+            and props.get("ExecMainCode") == 1 and props.get("ExecMainStatus") == 0):
+        return int(props.get("ExecMainExitTimestampMonotonic", 0))
+    return 0
+
+
+def read_screensaver(path):
+    if not path:
+        return None
+    try:
+        with open(path, encoding="ascii") as state:
+            return {"ON": True, "OFF": False}.get(state.read(4))
+    except (OSError, UnicodeError):
+        return None
+
+
 class Probe:
-    def __init__(self, dbus, dial_port):
+    def __init__(self, dbus, dial_port, screensaver_path=None):
         self.dbus = dbus
         self.system = None
         self.session = None
+        self.screensaver_path = screensaver_path
+        self.last_exit = 0
         self.url = f"http://127.0.0.1:{dial_port}/apps/YouTube"
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
@@ -107,7 +129,7 @@ class Probe:
             except self.dbus.DBusException:
                 pass
 
-    def main_pid(self):
+    def unit_properties(self):
         if self.system is None:
             self.system = self.dbus.SystemBus(private=True)
         manager = self.dbus.Interface(
@@ -115,12 +137,32 @@ class Probe:
             "org.freedesktop.systemd1.Manager",
         )
         path = manager.GetUnit(UNIT, timeout=TIMEOUT)
-        props = self.dbus.Interface(
+        return self.dbus.Interface(
             self.system.get_object("org.freedesktop.systemd1", path, introspect=False), PROPERTIES
         )
+
+    def main_pid(self):
+        props = self.unit_properties()
         if props.Get("org.freedesktop.systemd1.Unit", "ActiveState", timeout=TIMEOUT) != "active":
             return 0
         return int(props.Get("org.freedesktop.systemd1.Service", "MainPID", timeout=TIMEOUT))
+
+    def poll_clean_exit(self):
+        try:
+            props = self.unit_properties()
+            unit = "org.freedesktop.systemd1.Unit"
+            if props.Get(unit, "SubState", timeout=TIMEOUT) != "auto-restart":
+                return False
+            service = props.GetAll("org.freedesktop.systemd1.Service", timeout=TIMEOUT)
+            stamp = clean_restart_timestamp(
+                props.Get(unit, "SubState", timeout=TIMEOUT), service
+            )
+            if stamp > self.last_exit:
+                self.last_exit = stamp
+                return True
+        except (self.dbus.DBusException, OSError, ValueError, TypeError):
+            self.reset("system")
+        return False
 
     def dial_ready(self):
         try:
@@ -163,21 +205,22 @@ class Probe:
         if pid <= 0:
             return Snapshot()
         ready = self.dial_ready()
+        screensaver = read_screensaver(self.screensaver_path)
         try:
             owner = self.owner(pid)
             if not owner:
-                return Snapshot(receiver_ready=ready)
+                return Snapshot(receiver_ready=ready, screensaver=screensaver)
             _, props = self.player_props(owner)
         except (self.dbus.DBusException, OSError, ValueError):
             self.reset("session")
-            return Snapshot(receiver_ready=ready)
+            return Snapshot(receiver_ready=ready, screensaver=screensaver)
         try:
             if self.main_pid() != pid:
                 return Snapshot()
         except (self.dbus.DBusException, OSError, ValueError):
             self.reset("system")
             return Snapshot()
-        snap = snapshot_from_properties(ready, props)
+        snap = replace(snapshot_from_properties(ready, props), screensaver=screensaver)
         if snap.playback is not None:
             snap = replace(snap, player_pid=pid, player_owner=owner)
         return snap
@@ -250,6 +293,15 @@ def discovery(prefix):
         "state_topic": f"{prefix}/video_active/state",
         "payload_on": "ON", "payload_off": "OFF",
     })
+    add("binary_sensor", "screensaver", {
+        "state_topic": f"{prefix}/screensaver/state",
+        "payload_on": "ON", "payload_off": "OFF",
+        "availability": [controller, {"topic": prefix + "/screensaver/availability"}],
+    }, require_player=False)
+    add("event", "application_exited", {
+        "state_topic": prefix + "/application/event",
+        "event_types": ["clean_exit"],
+    }, require_player=False)
     for key in ("play", "pause", "stop"):
         add("button", key, {"command_topic": f"{prefix}/playback/set", "payload_press": key})
     return result
@@ -294,6 +346,7 @@ class Bridge:
             # Stale retained values are not actionable until the first fresh poll.
             self.publish(self.prefix + "/availability", "offline")
             self.publish(self.prefix + "/mpris/availability", "offline")
+            self.publish(self.prefix + "/screensaver/availability", "offline")
             client.subscribe(self.prefix + "/playback/set", qos=0)
         LOG.info("MQTT connected")
 
@@ -342,6 +395,8 @@ class Bridge:
             ok = True
             if snap.playback is None:
                 ok &= self.publish(prefix + "/mpris/availability", "offline")
+            if snap.screensaver is None:
+                ok &= self.publish(prefix + "/screensaver/availability", "offline")
             for topic, payload in self.discovery.items():
                 ok &= self.publish(topic, payload)
             ok &= state("receiver_ready", "ON" if snap.receiver_ready else "OFF")
@@ -350,12 +405,15 @@ class Bridge:
             ok &= state("artist", snap.artist)
             ok &= state("position", snap.position)
             ok &= state("duration", snap.duration)
+            ok &= state("screensaver", "ON" if snap.screensaver is True else "OFF" if snap.screensaver is False else "")
             # The availability topic, not a fake OFF, handles an unknown session.
             active = "ON" if snap.playback in ("playing", "paused") else "OFF" if snap.playback == "idle" else ""
             if active:
                 ok &= state("video_active", active)
             else:
                 ok &= state("video_active", "")
+            if snap.screensaver is not None and ok:
+                ok &= self.publish(prefix + "/screensaver/availability", "online")
             if snap.playback is not None and ok:
                 ok &= self.publish(prefix + "/mpris/availability", "online")
             if ok:
@@ -364,13 +422,22 @@ class Bridge:
                 ok and snap.playback is not None and snap.player_pid > 0 and snap.player_owner
             ) else None
 
+    def publish_clean_exit(self):
+        # A transient event: no retained message, cache, or offline replay.
+        with self.lock:
+            if self.connected:
+                info = self.client.publish(self.prefix + "/application/event",
+                                           '{"event_type":"clean_exit"}', qos=0, retain=False)
+                if info.rc != 0:
+                    LOG.warning("Could not publish clean exit event")
+
     def close(self):
         # Acknowledge retained offline state before normal disconnect (LWT is
         # for unexpected shutdown); do not block the MQTT callback thread.
         infos = []
         with self.lock:
             if self.connected:
-                for suffix in ("/mpris/availability", "/availability"):
+                for suffix in ("/screensaver/availability", "/mpris/availability", "/availability"):
                     infos.append(self.client.publish(self.prefix + suffix, "offline", qos=1, retain=True))
         for info in infos:
             try:
@@ -421,7 +488,7 @@ def main():
     client.reconnect_delay_set(min_delay=1, max_delay=30)
     client.max_queued_messages_set(128)
     bridge = Bridge(client, args.prefix)
-    probe = Probe(dbus, args.dial_port)
+    probe = Probe(dbus, args.dial_port, os.environ.get("VACUUMTUBE_SCREENSAVER_STATE"))
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
@@ -432,7 +499,10 @@ def main():
             command = bridge.next_command()
             if command and not probe.command(*command):
                 LOG.warning("Transport %s unavailable or refused", command[0])
+            exited = probe.poll_clean_exit()
             bridge.publish_snapshot(probe.sample())
+            if exited:
+                bridge.publish_clean_exit()
             stop.wait(1)
     finally:
         bridge.close()
