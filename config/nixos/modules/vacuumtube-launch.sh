@@ -43,6 +43,9 @@ if [[ "$ready" != true ]]; then
 fi
 
 install -d -m 0700 -- "$VACUUMTUBE_PROFILE_DIR"
+if [[ -n "${VACUUMTUBE_SCREENSAVER_STATE:-}" ]]; then
+    rm -f -- "$VACUUMTUBE_SCREENSAVER_STATE"
+fi
 # Keep MainPID associated with the application, not a polling shell.
 exec "$VACUUMTUBE_BINARY" --ozone-platform=wayland \
     --portable="$VACUUMTUBE_PROFILE_DIR" --fullscreen
