@@ -13,6 +13,7 @@ HTML Display is a small Go control server for an existing Chromium kiosk tab. It
 - [Temporary MPV takeover: first concept](mpv-takeover-concept.md) — historical design proposal
 - [VacuumTube evaluation](vacuumtube.md) — standalone YouTube receiver tests, persistent service, DIAL and audio routing
 - [VacuumTube MQTT controller](vacuumtube-mqtt.md) — MPRIS identity, MQTT/HA entities and deployment tests
+- [Workspace control](workspace.md) — generic Home Assistant workspace selector and focused workspace sensor
 - [Plans and open questions](roadmap.md) — desired behavior that the current Go code does not implement
 
 The [repository README](../README.md) is the quick start. These pages describe the current code unless a section explicitly says **Planned**. The project-wide [HTML Display design document](https://docs.google.com/document/d/1A4dgv5Gr0XnCopPfRQsLVq9IHdqAgYk8Yn513VgB0mo/edit) marks itself outdated and directs readers to the repository documentation. These pages record current behavior, reported appliance validation, and remaining proposals.
