@@ -550,6 +550,11 @@
         --audio-device=pulse/html-display-takeover \
         "$@"
     '')
+    (pkgs.writeShellApplication {
+      name = "sw";
+      runtimeInputs = [ pkgs.coreutils pkgs.sway ];
+      text = builtins.readFile ./modules/sw.sh;
+    })
     chromium
     mpv
     yt-dlp
