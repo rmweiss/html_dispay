@@ -1,5 +1,5 @@
 # /etc/nixos/configuration.nix
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, utils, ... }:
 
 {
   imports = [
@@ -7,6 +7,7 @@
     ./modules/tv.nix
     ./modules/mpv.nix
     ./modules/vacuumtube.nix
+    ./modules/workspace.nix
   ];
 
   # Boot loader
@@ -248,7 +249,7 @@
       User = "display";
       Group = "users";
 
-      ExecStart = "${pkgs.callPackage ./modules/html-display-server.nix { }}/bin/html-display-server -mqtt-broker tcp://192.168.10.12:1883 -brightness-backend ${pkgs.systemd}/bin/busctl -volume-backend ${pkgs.wireplumber}/bin/wpctl";
+      ExecStart = "${pkgs.callPackage ./modules/html-display-server.nix { }}/bin/html-display-server -mqtt-broker tcp://192.168.10.12:1883 -brightness-backend ${pkgs.systemd}/bin/busctl -volume-backend ${pkgs.wireplumber}/bin/wpctl -workspace-backend ${pkgs.sway}/bin/swaymsg -workspace-options ${utils.escapeSystemdExecArg (builtins.toJSON config.services.htmlDisplayWorkspace.options)}";
 
       StateDirectory = "html-display";
 
