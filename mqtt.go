@@ -26,12 +26,15 @@ type mqttController struct {
 	client        mqtt.Client
 	pageTopic     string
 	heartbeatStop chan struct{}
+	workspaceCommands chan string
+	workspaceRefresh chan struct{}
+	workspaceDone chan struct{}
 
 	echoMu      sync.Mutex
 	pendingEcho map[string]int
 }
 
-func startMQTT(broker, pageTopic string, setPage func(string) error, brightness *brightnessController, volume *volumeController) (*mqttController, error) {
+func startMQTT(broker, pageTopic string, setPage func(string) error, brightness *brightnessController, volume *volumeController, workspace *workspaceController) (*mqttController, error) {
 	if strings.TrimSpace(pageTopic) == "" {
 		return nil, fmt.Errorf("MQTT page topic must not be empty")
 	}
@@ -49,6 +52,13 @@ func startMQTT(broker, pageTopic string, setPage func(string) error, brightness 
 		SetConnectRetry(true).
 		SetConnectRetryInterval(5 * time.Second)
 
+	if workspace != nil {
+		controller.workspaceCommands = make(chan string, 16)
+		controller.workspaceRefresh = make(chan struct{}, 1)
+		controller.workspaceDone = make(chan struct{})
+		opts.SetWill(workspaceAvailabilityTopic, "offline", mqttQoS, true)
+	}
+
 	opts.OnConnect = func(client mqtt.Client) {
 		log.Printf("MQTT connected to %s", broker)
 
@@ -63,7 +73,7 @@ func startMQTT(broker, pageTopic string, setPage func(string) error, brightness 
 			}
 		}
 
-		if err := publishHomeAssistantDiscovery(client, pageTopic, brightness, volume); err != nil {
+		if err := publishHomeAssistantDiscovery(client, pageTopic, brightness, volume, workspace); err != nil {
 			log.Printf("could not publish Home Assistant discovery: %v", err)
 		}
 
@@ -89,6 +99,9 @@ func startMQTT(broker, pageTopic string, setPage func(string) error, brightness 
 			return
 		}
 		log.Printf("subscribed to MQTT page topic %s", pageTopic)
+		if workspace != nil {
+			controller.subscribeWorkspace(client)
+		}
   if brightness != nil {
    // Publish actual state before subscribing to commands (which may be retained).
    if err := controller.publishBrightness(brightness.get()); err != nil {
@@ -144,6 +157,9 @@ func startMQTT(broker, pageTopic string, setPage func(string) error, brightness 
 	}
 
 	go controller.runHeartbeat()
+	if workspace != nil {
+		go controller.watchWorkspace(workspace)
+	}
  if volume != nil { go controller.watchVolume(volume) }
 
 	return controller, nil
@@ -174,7 +190,7 @@ func (m *mqttController) runHeartbeat() {
 	}
 }
 
-func publishHomeAssistantDiscovery(client mqtt.Client, pageTopic string, brightness *brightnessController, volume *volumeController) error {
+func publishHomeAssistantDiscovery(client mqtt.Client, pageTopic string, brightness *brightnessController, volume *volumeController, workspace *workspaceController) error {
 	payload := map[string]any{
 		"o": map[string]any{
 			"name": "html-display",
@@ -237,6 +253,11 @@ if brightness != nil {
    "unit_of_measurement": "%",
    "icon": "mdi:volume-high",
    "mode": "slider",
+  }
+ }
+ if workspace != nil {
+  for key, component := range workspaceDiscovery(workspace) {
+   payload["cmps"].(map[string]any)[key] = component
   }
  }
  body, err := json.Marshal(payload)
@@ -329,6 +350,12 @@ func (m *mqttController) close() {
 		return
 	}
 	close(m.heartbeatStop)
+	if m.workspaceDone != nil {
+		<-m.workspaceDone
+		if m.client.IsConnectionOpen() {
+			_ = m.publishWorkspace(workspaceAvailabilityTopic, "offline")
+		}
+	}
 	m.client.Disconnect(250)
 }
 
