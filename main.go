@@ -40,6 +40,7 @@ type Server struct {
 	mqtt        *mqttController
 	brightness  *brightnessController
 	volume      *volumeController
+	workspace   *workspaceController
 }
 
 type displayURLRequest struct {
@@ -289,6 +290,8 @@ func main() {
 	)
 	brightnessBackend := flag.String("brightness-backend", "", "path to busctl for wl-gammarelay-rs; empty disables software brightness")
 	volumeBackend := flag.String("volume-backend", "", "path to wpctl for HDMI output volume; empty disables volume control")
+	workspaceBackend := flag.String("workspace-backend", "", "path to swaymsg; empty disables workspace control")
+	workspaceOptions := flag.String("workspace-options", `[{"number":1,"label":"Chromium"}]`, "JSON list of numbered workspace labels")
 	showVersion := flag.Bool("version", false, "print build information and exit")
 	flag.Parse()
 
@@ -314,6 +317,13 @@ func main() {
 	server := &Server{
 		chromeCtx: chromeCtx, chromeClose: cleanup,
 		launchMode: *launchLocalBrowser, contentFile: contentFile,
+	}
+	if *workspaceBackend != "" {
+		workspace, err := newWorkspaceController(*workspaceBackend, *workspaceOptions)
+		if err != nil {
+			log.Fatalf("workspace configuration: %v", err)
+		}
+		server.workspace = workspace
 	}
 	if *volumeBackend != "" {
   server.volume = &volumeController{executable: *volumeBackend}
@@ -385,7 +395,7 @@ func main() {
 	if *mqttBroker != "" {
 		mqttCtl, err := startMQTT(*mqttBroker, *mqttPageTopic, func(url string) error {
    return server.setMQTTPage(url)
-  }, server.brightness, server.volume)
+  }, server.brightness, server.volume, server.workspace)
 		if err != nil {
 			log.Fatalf("could not start MQTT: %v", err)
 		}
