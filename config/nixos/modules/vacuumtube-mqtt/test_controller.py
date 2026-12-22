@@ -1,5 +1,7 @@
 """Offline controller tests (no broker, DBus daemon or Python packages needed)."""
 import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -71,6 +73,24 @@ class TestState(unittest.TestCase):
         self.assertEqual(vt.seconds(float("nan")), "")
         self.assertEqual(vt.seconds(-100), "")
 
+    def test_screensaver_state_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screensaver"
+            self.assertIsNone(vt.read_screensaver(path))
+            for payload, expected in (("ON", True), ("OFF", False), ("bad", None), ("ONx", None)):
+                path.write_text(payload)
+                self.assertIs(vt.read_screensaver(path), expected)
+
+    def test_clean_exit_requires_successful_automatic_restart(self):
+        good = {"Result": "success", "ExecMainCode": 1, "ExecMainStatus": 0,
+                "ExecMainExitTimestampMonotonic": 12345}
+        self.assertEqual(vt.clean_restart_timestamp("auto-restart", good), 12345)
+        for state in ("running", "dead", "stop-sigterm", "start"):
+            self.assertEqual(vt.clean_restart_timestamp(state, good), 0)
+        for bad in ({"Result": "exit-code"}, {"ExecMainCode": 2}, {"ExecMainStatus": 1},
+                    {"ExecMainExitTimestampMonotonic": 0}):
+            self.assertEqual(vt.clean_restart_timestamp("auto-restart", {**good, **bad}), 0)
+
     def test_prefix_identity_and_broker(self):
         self.assertNotEqual(vt.device_id("other/a"), vt.device_id("other_a"))
         self.assertEqual(vt.parse_broker("tcp://192.168.1.2:1884"), ("192.168.1.2", 1884))
@@ -115,6 +135,33 @@ class TestProbe(unittest.TestCase):
         self.assertEqual(probe.sample(), vt.Snapshot(True))
         probe.pid = 0
         self.assertEqual(probe.sample(), vt.Snapshot())
+
+    def test_exit_is_observed_once(self):
+        probe = FakeProbe()
+        state = {"substate": "auto-restart", "stamp": 123}
+        props = SimpleNamespace(
+            Get=lambda *a, **kw: state["substate"],
+            GetAll=lambda *a, **kw: {"Result": "success", "ExecMainCode": 1, "ExecMainStatus": 0,
+                                     "ExecMainExitTimestampMonotonic": state["stamp"]},
+        )
+        probe.unit_properties = lambda: props
+        self.assertTrue(probe.poll_clean_exit())
+        self.assertFalse(probe.poll_clean_exit())
+        state["substate"] = "running"
+        self.assertFalse(probe.poll_clean_exit())
+        state.update(substate="auto-restart", stamp=456)
+        self.assertTrue(probe.poll_clean_exit())
+
+    def test_screensaver_independent_of_player(self):
+        probe = FakeProbe()
+        probe.unique = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screensaver"
+            path.write_text("ON")
+            probe.screensaver_path = path
+            self.assertEqual(probe.sample(), vt.Snapshot(True, screensaver=True))
+            probe.pid = 0
+            self.assertIsNone(probe.sample().screensaver)
 
     def test_command_targets_verified_owner(self):
         probe = FakeProbe()
@@ -192,6 +239,36 @@ class TestMQTT(unittest.TestCase):
         self.assertEqual(len(ready["availability"]), 1)
         button = json.loads(d["homeassistant/button/html_display_vacuumtube_stop/config"])
         self.assertEqual(button["command_topic"], self.base + "/playback/set")
+
+    def test_screensaver_and_exit_discovery(self):
+        d = vt.discovery(self.base)
+        screen = json.loads(d["homeassistant/binary_sensor/html_display_vacuumtube_screensaver/config"])
+        self.assertEqual(screen["availability"], [
+            {"topic": self.base + "/availability"},
+            {"topic": self.base + "/screensaver/availability"},
+        ])
+        event = json.loads(d["homeassistant/event/html_display_vacuumtube_application_exited/config"])
+        self.assertEqual(event["event_types"], ["clean_exit"])
+        self.assertEqual(event["state_topic"], self.base + "/application/event")
+        self.bridge.publish_snapshot(vt.Snapshot(True, screensaver=True))
+        self.assertEqual(self.last("/screensaver/state"), "ON")
+        self.assertEqual(self.last("/screensaver/availability"), "online")
+        self.assertEqual(self.last("/mpris/availability"), "offline")
+        self.bridge.publish_snapshot(vt.Snapshot(True, screensaver=False))
+        self.assertEqual(self.last("/screensaver/state"), "OFF")
+        self.bridge.publish_snapshot(vt.Snapshot())
+        self.assertEqual(self.last("/screensaver/availability"), "offline")
+
+    def test_exit_event_never_retained_or_replayed(self):
+        self.bridge.publish_clean_exit()
+        events = [m for m in self.client.messages if m[0] == self.base + "/application/event"]
+        self.assertEqual(events, [(self.base + "/application/event", '{"event_type":"clean_exit"}',
+                                   {"qos": 0, "retain": False})])
+        self.bridge.on_disconnect(self.client, None, None, 0, None)
+        self.bridge.publish_clean_exit()
+        self.bridge.on_connect(self.client, None, None, 0, None)
+        self.bridge.publish_snapshot(vt.Snapshot())
+        self.assertEqual(len([m for m in self.client.messages if m[0] == self.base + "/application/event"]), 1)
 
     def test_no_duplicate_state_updates(self):
         snap = vt.Snapshot(True, "paused")
