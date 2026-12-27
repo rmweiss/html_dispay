@@ -6,7 +6,7 @@
 
 Allow the N100 to play a video or other media in fullscreen mpv on the same output as the Chromium kiosk. mpv takes foreground display and audio while it runs. At end of file, explicit stop, or playback failure, the system returns to the still-running Chromium page. Browser navigation and uploaded HTML remain the persistent display state.
 
-This adds a temporary media mode alongside the existing browser display. It does not replace Scene Composer's browser-based audio mixer for sounds belonging to a scene; see [audio and Scene Composer](audio.md). Audio-only mpv playback is a candidate for the same supervised lifecycle, without covering Chromium; it still has highest audio priority. External background playback, such as Squeezelite, is a separate low-priority producer governed by the [audio policy](audio.md).
+This adds a temporary media mode alongside the existing browser display. It does not replace Scene Composer's browser-based audio mixer for sounds belonging to a scene; see [audio and Scene Composer](audio.md). Audio-only mpv playback is a candidate for the same supervised lifecycle, without covering Chromium; it still has highest audio priority. External background playback (Squeezelite at the time of this proposal; now Sendspin), is a separate low-priority producer governed by the [audio policy](audio.md).
 
 ## Existing starting point
 

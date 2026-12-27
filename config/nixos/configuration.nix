@@ -8,6 +8,7 @@
     ./modules/mpv.nix
     ./modules/vacuumtube.nix
     ./modules/workspace.nix
+    ./modules/sendspin.nix
   ];
 
   # Boot loader
@@ -492,7 +493,7 @@
       {
         matches = [
           {
-            "application.process.binary" = "squeezelite-pulse";
+            "application.process.binary" = "sendspin-go";
             "media.class" = "Stream/Output/Audio";
           }
         ];
@@ -514,26 +515,6 @@
         };
       }
     ];
-  };
-
-  # ---------------------------------------------------------------------------
-  # Squeezelite
-  # ---------------------------------------------------------------------------
-
-  systemd.user.services.squeezelite = {
-    description = "Independent Squeezelite player";
-    wantedBy = [ "default.target" ];
-
-    # NixOS installs user units for all users; run this one only as display.
-    unitConfig.ConditionUser = "display";
-    wants = [ "pipewire-pulse.socket" "wireplumber.service" ];
-    after = [ "pipewire-pulse.socket" "wireplumber.service" ];
-    serviceConfig = {
-      # Machine-specific Music Assistant address and Slimproto port.
-      ExecStart = "${pkgs.squeezelite-pulse}/bin/squeezelite-pulse -n html-display -s 192.168.10.12:3483";
-      Restart = "always";
-      RestartSec = "5s";
-    };
   };
 
   # ---------------------------------------------------------------------------

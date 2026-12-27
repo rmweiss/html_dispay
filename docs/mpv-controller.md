@@ -167,7 +167,7 @@ disable cookies, set `youtubeCookiesFile = null;`.
 2. Enable the module; check `systemctl status html-display-mpv-controller` and `journalctl -u html-display-mpv-controller -f`.
 3. Verify REST commands and MQTT state transitions on a permitted test video. Start another item and confirm replacement; specify `replace:false` and check HTTP 409.
 4. Confirm MPV appears fullscreen over Chromium, with video/audio rendering and return to the same browser page at EOF and stop.
-5. Play Music Assistant/Squeezelite and Chromium audio. Confirm MPV overrides both, then each recovers after playback.
+5. Play Music Assistant/Sendspin and Chromium audio. Confirm MPV overrides both, then each recovers after playback.
 6. Verify pause/resume, seek and broker restart; test invalid URLs/files.
 7. Check behaviour if Sway is restarted, the MPV process crashes, or the daemon is stopped/restarted while playing. In particular, make sure no orphan MPV window remains.
 8. Assess reported dropped frames and the startup PulseAudio underrun before choosing final performance defaults.

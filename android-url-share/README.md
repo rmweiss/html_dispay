@@ -46,7 +46,7 @@ starting, playing, paused, buffering, stopping or error. Refer to
 **Volume is not included.** The existing PipeWire HDMI master volume belongs
 to html-display-server and is controlled through MQTT/Home Assistant. This
 Android remote uses only the MPV HTTP API on port 8081; it does not affect
-the shared volume, WirePlumber priorities, Bluetooth, or Squeezelite.
+the shared volume, WirePlumber priorities, Bluetooth, or Sendspin.
 
 ## Build on Fedora
 
@@ -105,7 +105,7 @@ No production networking dependencies have been added.
    video and the share screen closes. Check retry when Wi-Fi is disconnected.
 5. Upgrade over the old APK and confirm saved address migration.
 6. Background the remote; it should stop polling. Resume to refresh state.
-7. Confirm Bluetooth, Squeezelite and HDMI volume behavior remain unchanged.
+7. Confirm Bluetooth, Sendspin and HDMI volume behavior remain unchanged.
 
 **Security:** Port 8081 serves an unauthenticated controller API. Restrict
 access to a trusted LAN; never expose it publicly. Android allows cleartext
