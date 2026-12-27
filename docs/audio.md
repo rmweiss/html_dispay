@@ -1,6 +1,6 @@
 # Audio architecture
 
-> **Status:** Browser > External suppression was validated in October 2026. On 2026-11-14, MPV > External takeover and automatic restoration were also verified on the N100 using explicit MPV PulseAudio role/sink routing. A standalone MPV controller, MQTT state reporting and media-player API are not yet implemented.
+> **Status:** Sendspin replaces Squeezelite as the configured background music player. A manual Sendspin 1.7.0 test confirmed discovery, audible playback and routing through the External sink; the permanent service and priority behavior with Sendspin still require appliance validation. Previous Squeezelite suppression tests are retained as historical evidence.
 
 HTML Display hosts the Chromium kiosk; it does not interpret Scene Composer scenes or mix their sounds. Audio has two nested scopes: Scene Composer mixes sounds *within its browser player*, while PipeWire/WirePlumber is intended to arbitrate *between system audio producers*.
 
@@ -27,25 +27,44 @@ The intended appliance policy is:
 
 | Priority | Producer | Behavior |
 | --- | --- | --- |
-| Highest: Takeover | Supervised mpv playback | Sole audible class while actively producing audio; video also occupies the foreground screen |
-| Middle: Browser | Chromium, including Scene Composer and other pages | Audible when no takeover audio is active; suppresses external audio while producing audio |
-| Lowest: External | Independent players such as Squeezelite | Audible beside a silent dashboard, slideshow, or other silent page |
+| 40: Takeover | Supervised MPV and optional VacuumTube | Suppresses all lower-priority classes while active |
+| 30: Bluetooth | Incoming A2DP playback | Suppresses Browser and External while active |
+| 20: Browser | Chromium, including Scene Composer and other pages | Suppresses External while active |
+| 10: External | Independent Sendspin player | Audible beside a silent dashboard, slideshow, or other silent page |
 
-Only the highest class **currently producing audio** should be audible. A running Chromium process or a silent page alone must not suppress external audio. Lower-class producers may continue playing while inaudible and become audible again automatically when higher-class audio stops. This is the desired behavior. The current two-class implementation suppresses Squeezelite without pausing Music Assistant; playback position continues advancing. Its activity decision follows stream/link lifetime rather than measuring actual sound level. An external player can survive browser navigation because it is independent of the page. Its own service or controller owns its playlist, transport, and volume; HTML Display does not need an `/api/audio` endpoint for Squeezelite.
+Only the highest class **currently producing audio** should be audible. A running Chromium process or a silent page alone must not suppress external audio. Lower-class producers may continue playing while inaudible and become audible again automatically when higher-class audio stops. This is the desired behavior. Earlier tests with Squeezelite confirmed suppression without pausing Music Assistant; playback position continued advancing. Sendspin is intended to behave the same way. Its activity decision follows stream/link lifetime rather than measuring actual sound level. An external player can survive browser navigation because it is independent of the page. Its own service or controller owns its playlist, transport, and volume; HTML Display does not need an `/api/audio` endpoint for Sendspin.
 
 This is an application-level policy, separate from Scene Composer's internal background/effects mixer. An mpv takeover must suppress both browser and external audio. An audio-only mpv item, if supported, keeps Chromium visible while retaining the highest audio priority. See the [mpv concept](mpv-takeover-concept.md) for its separate process/API lifecycle.
 
 ## Implemented WirePlumber role-based priority
 
-The [NixOS configuration](../config/nixos/configuration.nix) creates three WirePlumber loopback sinks: `html-display-external` (priority 10), `html-display-browser` (priority 20), and `html-display-takeover` (priority 30). Both output to the tested HDMI sink. PipeWire PulseAudio `stream.rules` classify playback streams by the observed `application.process.binary`: `squeezelite-pulse` gets role External, and `chromium` gets role Browser. Matching `Stream/Output/Audio` avoids treating Chromium's input client as browser playback.
+The [NixOS configuration](../config/nixos/configuration.nix) creates four WirePlumber loopback sinks: `html-display-external` (priority 10), `html-display-browser` (priority 20), `html-display-bluetooth` (priority 30), and `html-display-takeover` (priority 40). All output to the tested HDMI sink. PipeWire PulseAudio `stream.rules` classify playback streams by `application.process.binary`: `sendspin-go` gets role External, and `chromium` gets role Browser. The Sendspin service also explicitly sets `PULSE_PROP=media.role=External` and selects `HTML Display External` by its device description. Matching `Stream/Output/Audio` avoids treating Chromium's input client as browser playback.
 
-Each stream explicitly targets its role sink. This matters because the observed Squeezelite stream explicitly targeted the physical HDMI sink; direct routing would bypass the role policy. Loopback playback streams use the unused Loopback role and passive output links. Each higher role applies `duck` with `linking.role-based.duck-level = 0.0`, making external playback inaudible without changing Music Assistant's transport or the shared hardware sink volume.
+Each stream explicitly targets its role sink. Direct routing to the physical HDMI sink would bypass the role policy. Loopback playback streams use the unused Loopback role and passive output links. Each higher role applies `duck` with `linking.role-based.duck-level = 0.0`, making external playback inaudible without changing Music Assistant's transport or the shared hardware sink volume.
 
 The role component fragment is supplied through `wireplumber.configPackages` as raw SPA-JSON. On WirePlumber 0.5.14, supplying component `requires` through Nix-generated JSON caused a fatal dependency error containing literal quotation marks around `support.export-core`. Preserve the raw fragment's unquoted dependency tokens; do not move these components into JSON-backed `extraConfig`.
 
-### Reported validation and limits
+### Sendspin: manual validation and remaining tests
 
-The appliance reported NixOS 26.05.10529.c508844df6c2, PipeWire 1.6.6, WirePlumber 0.5.14, and Squeezelite 2.0.0-1563. Independent Music Assistant playback and HDMI profile selection survived reboot. After the corrected role configuration was applied, browser playback suppressed external audio, Music Assistant's playback position continued advancing, and external audio returned when browser playback stopped.
+On the N100 running NixOS 26.05.16147.048a61b1bf7f, `pkgs.sendspin-go` version 1.7.0 was available from Nixpkgs. Without additional library paths miniaudio listed only `NULL Playback Device`; adding both `libpulseaudio` and `alsa-lib` exposed the HDMI output and all four virtual sinks. With the daemon run under `display`, `PULSE_PROP=media.role=External`, and `-audio-device "HTML Display External"`, Music Assistant discovered `html-display-sendspin-test` after TCP 8927 and UDP 5353 were opened, and music played audibly. `wpctl status` showed the `sendspin-go` stream linked to both External sink playback channels. The HDMI master volume was 75% at that observation.
+
+The [Sendspin module](../config/nixos/modules/sendspin.nix) now carries those tested settings into an independent user service, with the friendly name `html-display`, automatic restart, mDNS discovery and the writable `display` user configuration at `~/.config/sendspin/player.yaml` for persistent client identity. No GUI, protocol bridge, second browser or additional HTML Display controller is required. The prior Squeezelite service and its routing rule have been removed.
+
+The manual test did **not** establish the following; validate on the appliance after deployment:
+
+- [ ] User service starts after rebuild and cold reboot; no Squeezelite or manual Sendspin process remains.
+- [ ] Music Assistant retains the same Sendspin client ID across service restart, rebuild and reboot; automatic rediscovery/reconnection works after Music Assistant or network interruption.
+- [ ] Sendspin still routes to External after reboot and after idle/resume; confirm role and actual links, not just sink presence.
+- [ ] Chromium, Bluetooth, MPV and (if enabled) VacuumTube suppress Sendspin and release it automatically; Music Assistant transport continues while locally inaudible.
+- [ ] Sendspin volume and mute affect only player audio, not the HDMI master or other playback sources.
+- [ ] Group playback with another Sendspin player stays synchronized, including after local suppression and restoration; assess any HDMI/loopback delay before tuning.
+- [ ] Playback survives browser navigation / kiosk restart and recovers when the audio session is restarted.
+
+A Web Kiosk information-only view can be controlled separately from Home Assistant; it is not part of the playback service.
+
+### Historical validation with Squeezelite and remaining general limits
+
+The appliance reported NixOS 26.05.10529.c508844df6c2, PipeWire 1.6.6, WirePlumber 0.5.14, and Squeezelite 2.0.0-1563. At that time, independent Music Assistant playback and HDMI profile selection survived reboot. After the corrected role configuration was applied, browser playback suppressed external audio, Music Assistant's playback position continued advancing, and external audio returned when browser playback stopped.
 
 Return after pausing browser audio took multiple seconds. Navigating to another page restored music much faster. This is consistent with Chromium retaining its stream after pause; it is not proof of the exact cause. The current policy does not detect sample-level silence, so an open silent stream can retain priority. No idle-stream tuning or sample-level detector has been implemented.
 
@@ -53,7 +72,7 @@ Post-reboot priority behavior, short Web Audio effects, multiple browser streams
 
 ### Validated MPV Takeover routing (2026-11-14)
 
-On the N100, starting MPV with `PULSE_PROP='media.role=Takeover'`, `--ao=pulse`, and `--audio-device=pulse/html-display-takeover` produced the expected PipeWire graph: MPV in Takeover (priority 30) and Squeezelite in External (priority 10). Only MPV was audible during video playback; Squeezelite continued playing in Music Assistant and became audible again as soon as MPV exited. This verifies the **MPV > External** path; MPV suppression of simultaneously active Chromium audio and pause/crash behavior still need explicit testing.
+On the N100, starting MPV with `PULSE_PROP='media.role=Takeover'`, `--ao=pulse`, and `--audio-device=pulse/html-display-takeover` produced the expected PipeWire graph: MPV in Takeover (priority 30 at the time) and Squeezelite in External (priority 10). Only MPV was audible during video playback; Squeezelite continued playing in Music Assistant and became audible again as soon as MPV exited. This verifies the **MPV > External** path; MPV suppression of simultaneously active Chromium audio and pause/crash behavior still need explicit testing.
 
 The NixOS configuration installs a minimal `html-display-mpv` wrapper to preserve this **working audio baseline**, with no fixed renderer, hardware decoder, YouTube format, caching, fullscreen, or playback-length options:
 
@@ -99,7 +118,7 @@ The desired priority policy is now:
 | 40 | Takeover | Explicit MPV video/audio takeover |
 | 30 | Bluetooth | Phone-initiated Bluetooth A2DP playback |
 | 20 | Browser | Chromium and Scene Composer |
-| 10 | External | Squeezelite |
+| 10 | External | Sendspin |
 
 Paired/trusted devices remain in BlueZ's persistent storage under
 `/var/lib/bluetooth`. Pairing new devices remains a manual
@@ -121,10 +140,10 @@ does not keep lower-priority audio suppressed while the phone is paused.
 2. In the `display` user environment, run `wpctl status` while playing
    from the phone. Confirm a new `html-display-bluetooth` filter sink and a
    `bluez_input.*` stream linked to its input ports rather than HDMI ports.
-3. Start Squeezelite, then Bluetooth audio. Only Bluetooth should be audible;
+3. Start Sendspin, then Bluetooth audio. Only Bluetooth should be audible;
    Music Assistant should continue advancing in the background.
 4. Start Chromium audio. Bluetooth should remain audible. Pause Bluetooth;
-   Chromium should return, then Squeezelite when browser audio ends.
+   Chromium should return, then Sendspin when browser audio ends.
 5. Start MPV while Bluetooth plays. Only MPV should be heard. On MPV exit,
    Bluetooth should become audible again if still active.
 6. Verify Bluetooth play/pause/resume, disconnect/reconnect, and volume button

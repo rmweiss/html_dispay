@@ -8,7 +8,7 @@ HTML Display is a small Go control server for an existing Chromium kiosk tab. It
 - [Earlier HDMI-CEC integration](deployment.md#tv-power-and-hdmi-cec) — historical Pulse-Eight setup and suspend/resume notes
 - [Git-based NixOS deployment](git-deployment.md) — migration and routine `git pull` / `nixos-rebuild switch` workflow
 - [Earlier kiosk deployment](deployment.md) — historical setup and tested tty1 precautions
-- [Audio and Scene Composer](audio.md) — working Music Assistant/Squeezelite integration, browser priority, limitations, and planned mpv takeover
+- [Audio and Scene Composer](audio.md) — Music Assistant/Sendspin integration, four-class audio priority, manual validation and outstanding tests
 - [MPV controller](mpv-controller.md) — independent video playback, REST/MQTT, and deployment notes
 - [Temporary MPV takeover: first concept](mpv-takeover-concept.md) — historical design proposal
 - [VacuumTube evaluation](vacuumtube.md) — standalone YouTube receiver tests, persistent service, DIAL and audio routing

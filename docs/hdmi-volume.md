@@ -3,7 +3,7 @@
 The HTML Display server can expose the **mini PC's HDMI output volume** as an
 MQTT-discovered Home Assistant number entity. This is distinct from the Samsung
 Frame's ExLink hardware volume and from individual Bluetooth, Chromium, or
-Squeezelite stream volumes.
+Sendspin stream volumes.
 
 NixOS enables it by passing `-volume-backend ${pkgs.wireplumber}/bin/wpctl`
 to `html-display-server`. It runs in the existing `display` user session.
@@ -34,7 +34,7 @@ sudo -u display env XDG_RUNTIME_DIR="/run/user/$uid" wpctl get-volume @DEFAULT_A
 
 Change HDMI Volume in Home Assistant, confirm the PipeWire value changes, and
 then change the volume with `wpctl` and confirm Home Assistant updates within
-a few seconds. Test while playing Bluetooth, Squeezelite and Chromium audio.
+a few seconds. Test while playing Bluetooth, Sendspin and Chromium audio.
 If the HDMI device name changes, update `hdmiSinkName` in `volume.go`.
 
 The feature has not yet been tested on the physical device.

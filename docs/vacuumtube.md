@@ -611,6 +611,8 @@ source of canonical YouTube video IDs/URLs or buffering metrics.
 
 ## Audio observations
 
+These observations were made with the former Squeezelite background player. Sendspin now uses the same External sink; repeat suppression/restoration with Sendspin during appliance acceptance.
+
 No permanent WirePlumber changes were needed. The launch environment
 selected the existing Takeover route. With Squeezelite active, the
 reported wpctl status showed:

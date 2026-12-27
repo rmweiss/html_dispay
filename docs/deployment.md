@@ -53,7 +53,7 @@ display-tv on
 display-tv status
 ```
 
-The administrator needs membership in `dialout` for the USB serial device; the module adds that group to `admin`. Log out and back in after enabling it. The command is independent of the browser, REST server and Squeezelite; no TV endpoints have been added to the Go API.
+The administrator needs membership in `dialout` for the USB serial device; the module adds that group to `admin`. Log out and back in after enabling it. The command is independent of the browser, REST server and Sendspin; no TV endpoints have been added to the Go API.
 
 A separate `display-tv-boot.service` sends `on 0` once during boot. It waits up to 20 seconds for the Pulse-Eight USB serial device to appear; if unavailable, the service fails and logs the reason without making the kiosk or audio services depend on it. Inspect with `systemctl status display-tv-boot.service` and `journalctl -b -u display-tv-boot.service`.
 
@@ -79,13 +79,37 @@ Sway starts Chromium at `file:///etc/html-display/startup.html`, a locally avail
 
 ## Music Assistant and audio
 
-Squeezelite runs as a separate `display` systemd user service using `pkgs.squeezelite-pulse`, sharing Chromium's per-user PipeWire instance. It has no lifecycle dependency on Sway or the Go controller. `users.users.display.linger = true` starts user services at boot and keeps them alive without a login; membership in `audio` supplies sound-device access without an active kiosk seat session. The stock NixOS Squeezelite PulseAudio service requires system-wide audio, so this setup uses a custom user unit.
+Sendspin runs as the independent `sendspin.service` systemd user unit using `pkgs.sendspin-go` from Nixpkgs. The [Sendspin module](../config/nixos/modules/sendspin.nix) provides the tested runtime libraries and explicitly selects the `HTML Display External` audio device. The service shares the `display` user's PipeWire instance and has no dependency on Sway or the Go controller. Lingering starts user services at boot; membership in `audio` supplies hardware access without a kiosk session.
 
-In Music Assistant, add the Squeezelite player provider. The player connects explicitly to `192.168.10.12:3483` and is named `html-display`; change this machine-specific server address and port for your network. Port 3483 is the provider's Slimproto port, not the Music Assistant web interface port. No separate LMS/Lyrion installation is needed. Automatic discovery did not initially find the player; explicit `-s` resolved the connection. Following reboot, playback is available once Music Assistant detects the player again.
+Enable Sendspin in Music Assistant and look for the player named `html-display`. Discovery uses mDNS (UDP 5353) and the player listener (TCP 8927); both ports are opened by the module. Use this configuration on a trusted LAN only (or restrict both rules to the trusted interface using NixOS interface-specific firewall options). There is no fixed Slimproto address, separate LMS server or Squeezelite unit anymore. The player's persistent config is `/home/display/.config/sendspin/player.yaml`; keep it writable by `display` and do not delete the saved `client_id` during rebuilds. The service reuses the manual test player's identity if it was saved there, with the final friendly name supplied by the service.
+
+### Migrating from the manual test and Squeezelite
+
+1. Stop the foreground Sendspin test with Ctrl+C before activating the configuration; otherwise the daemon may compete for TCP 8927 or duplicate the client ID. Stop music on the old player.
+2. Check that the test player's configuration exists and is owned by `display`; don't delete it or generate a new ID unnecessarily.
+3. Apply the new NixOS configuration. Confirm that the former Squeezelite user unit is inactive or absent, and the new Sendspin user unit is active. If an old manually started process or locally installed unit remains, stop it before testing. If the new user unit did not start on activation, start it explicitly or reboot.
+4. Verify discovery, playback, actual audio routing and restart identity using the commands below. After successful migration update Home Assistant automations, groups and Web Kiosk player selections to the Sendspin entity as needed, then remove the obsolete Squeezelite entry from Music Assistant. If the test player's friendly name remains cached in Music Assistant, rename it there instead of recreating the player.
+5. Test the acceptance checklist in [audio architecture](audio.md#sendspin-manual-validation-and-remaining-tests). The prior manual firewall additions are not needed once the declarative rules are active; reboot or inspect the active rules to confirm the configured ports, rather than flushing the firewall.
+
+Rollback is available through the previous NixOS generation (or the previous Git revision followed by a rebuild). Do not run both players as permanent services.
+
+For a service status check or explicit start/restart from an admin shell:
+
+```sh
+display_uid=$(id -u display)
+sudo -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
+  systemctl --user is-active squeezelite.service sendspin.service
+sudo -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
+  systemctl --user restart sendspin.service
+```
+
+The expected status is inactive (or not found) for Squeezelite and active for Sendspin. The restart command interrupts music; use it when testing identity persistence, not during normal playback.
 
 The tested card is `alsa_card.pci-0000_00_1f.3`, with profile `output:hdmi-stereo` and sink `alsa_output.pci-0000_00_1f.3.hdmi-stereo`. These identifiers appear in the profile preference and role output configuration; review both when changing hardware or HDMI connectors. Sink `priority.session` alone did not select the HDMI card profile. Profile restoration alone also did not retain HDMI across reboot. Explicit profile preference with restoration disabled did.
 
-The [audio policy](audio.md) makes Chromium higher priority than Squeezelite using two virtual role sinks. Music Assistant keeps playing while external sound is suppressed. Music may take multiple seconds to return after browser playback pauses; navigation to a different page released it faster. mpv takeover is still planned.
+The [audio policy](audio.md) maintains four existing priority classes: Takeover > Bluetooth > Browser > External. Sendspin occupies External. Music Assistant should keep playing while external sound is suppressed; this behavior was verified with Squeezelite and remains to be confirmed with Sendspin. Earlier tests found that recovery after browser pause could take several seconds.
 
 ### Applying the configuration
 
@@ -96,7 +120,7 @@ sudo nixos-rebuild switch
 sudo reboot
 ```
 
-Reboot after first adding the audio group so the user manager picks up membership. Later role-policy edits can be applied by restarting WirePlumber, pipewire-pulse, and Squeezelite; recreate Chromium playback streams too. Audio service restarts interrupt browser audio.
+Reboot after first adding the audio group so the user manager picks up membership. Later role-policy edits can be applied by restarting WirePlumber, pipewire-pulse, and Sendspin; recreate Chromium playback streams too. Audio service restarts interrupt browser audio.
 
 ### Diagnostics
 
@@ -111,21 +135,22 @@ sudo -u display env \
 sudo -u display env \
   XDG_RUNTIME_DIR="/run/user/$display_uid" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
-  systemctl --user status squeezelite pipewire-pulse wireplumber --no-pager -l
+  systemctl --user status sendspin pipewire-pulse wireplumber --no-pager -l
 
 sudo journalctl _UID="$display_uid" -b \
-  _SYSTEMD_USER_UNIT=squeezelite.service \
+  _SYSTEMD_USER_UNIT=sendspin.service \
   _SYSTEMD_USER_UNIT=wireplumber.service \
   _SYSTEMD_USER_UNIT=pipewire-pulse.service \
   -n 100 --no-pager
 ```
 
-Expected routing is Squeezelite → External role sink → HDMI and Chromium → Browser role sink → HDMI. Use current IDs from `wpctl status` for `wpctl inspect ID`; IDs change across restarts. To inspect card profiles, run `pw-cli enum-params CARD_ID EnumProfile` with the same display runtime environment.
+Expected routing is Sendspin → External role sink → HDMI and Chromium → Browser role sink → HDMI. Use current IDs from `wpctl status` for `wpctl inspect ID`; IDs change across restarts. To inspect card profiles, run `pw-cli enum-params CARD_ID EnumProfile` with the same display runtime environment.
 
 - **Dummy Output / no card:** check `id display`, device permissions under `/dev/snd`, session state, and WirePlumber logs. Lingering alone does not grant hardware access.
 - **Analog output:** inspect card profiles and confirm the deployed profile preference matches the card. The manual test used `wpctl set-profile CARD_ID 4`; index 4 was HDMI on this device, not a portable constant.
-- **Player absent in Music Assistant:** check Squeezelite service/logs, the explicit server address, and provider port. Audio-output initialization failure can prevent the player from connecting.
-- **WirePlumber dependency error mentioning quoted support.export-core:** retain the raw SPA-JSON component fragment in `configPackages`. After correcting it, use `systemctl --user reset-failed wireplumber.service squeezelite.service` in the display session before restarting.
+- **Player absent in Music Assistant:** check Sendspin service/logs, Music Assistant's Sendspin support, mDNS reachability and TCP 8927 / UDP 5353 on the trusted LAN. Audio-output initialization failure can prevent the player from connecting.
+- **WirePlumber dependency error mentioning quoted support.export-core:** retain the raw SPA-JSON component fragment in `configPackages`. After correcting it, use `systemctl --user reset-failed wireplumber.service sendspin.service` in the display session before restarting.
 - **Delayed return of music:** compare browser pause with navigation to a silent page. The observed difference suggests retained browser stream lifetime; changing Music Assistant transport does not solve activity detection.
+- **Sendspin lists only NULL Playback Device:** inspect the service environment for the Nix library paths. Verify that PipeWire PulseAudio is accessible in the `display` session and the External sink is present. The explicit device must match `HTML Display External`; do not fall back to the physical HDMI output.
 
-Validate independent playback after reboot, Browser → External recovery, short effects, multiple browser streams, and deliberate kiosk restart separately. Only the observations listed in [audio](audio.md) have been reported as tested.
+Validate independent playback after reboot, priority recovery, short effects, multiple browser streams, volume isolation, synchronization and deliberate kiosk restart separately. See the [Sendspin acceptance checklist](audio.md#sendspin-manual-validation-and-remaining-tests) for what has and has not been tested.
