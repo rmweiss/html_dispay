@@ -1,6 +1,6 @@
 # Audio architecture
 
-> **Status:** Sendspin replaces Squeezelite as the configured background music player. A manual Sendspin 1.7.0 test confirmed discovery, audible playback and routing through the External sink; the permanent service and priority behavior with Sendspin still require appliance validation. Previous Squeezelite suppression tests are retained as historical evidence.
+> **Status:** The C++ Sendspin reference player (`sendspin-cli` 1.0.1) is the configured background music player. On 2026-12-27/28, manual playback, encrypted pairing, native PipeWire External routing, fast start/stop and short synchronized Spotify, radio and podcast tests succeeded. Packaged service, long-running stability and audio priority/volume acceptance are pending. Earlier Go, Python and Squeezelite observations below are historical evidence.
 
 HTML Display hosts the Chromium kiosk; it does not interpret Scene Composer scenes or mix their sounds. Audio has two nested scopes: Scene Composer mixes sounds *within its browser player*, while PipeWire/WirePlumber is intended to arbitrate *between system audio producers*.
 
@@ -38,7 +38,7 @@ This is an application-level policy, separate from Scene Composer's internal bac
 
 ## Implemented WirePlumber role-based priority
 
-The [NixOS configuration](../config/nixos/configuration.nix) creates four WirePlumber loopback sinks: `html-display-external` (priority 10), `html-display-browser` (priority 20), `html-display-bluetooth` (priority 30), and `html-display-takeover` (priority 40). All output to the tested HDMI sink. PipeWire PulseAudio `stream.rules` classify playback streams by `application.process.binary`: `sendspin-go` gets role External, and `chromium` gets role Browser. The Sendspin service also explicitly sets `PULSE_PROP=media.role=External` and selects `HTML Display External` by its device description. Matching `Stream/Output/Audio` avoids treating Chromium's input client as browser playback.
+The [NixOS configuration](../config/nixos/configuration.nix) creates four WirePlumber loopback sinks: `html-display-external` (priority 10), `html-display-browser` (priority 20), `html-display-bluetooth` (priority 30), and `html-display-takeover` (priority 40). All output to the tested HDMI sink. The remaining PipeWire PulseAudio `stream.rules` classifier assigns `chromium` the Browser role, matching `Stream/Output/Audio` to avoid treating Chromium's input client as playback. The C++ Sendspin service uses native PipeWire instead: `PIPEWIRE_PROPS='{ media.role=External }'` and `-o pipewire:html-display-external`. The previous Go-specific PulseAudio rule is no longer needed.
 
 Each stream explicitly targets its role sink. Direct routing to the physical HDMI sink would bypass the role policy. Loopback playback streams use the unused Loopback role and passive output links. Each higher role applies `duck` with `linking.role-based.duck-level = 0.0`, making external playback inaudible without changing Music Assistant's transport or the shared hardware sink volume.
 
@@ -46,19 +46,26 @@ The role component fragment is supplied through `wireplumber.configPackages` as 
 
 ### Sendspin: manual validation and remaining tests
 
-On the N100 running NixOS 26.05.16147.048a61b1bf7f, `pkgs.sendspin-go` version 1.7.0 was available from Nixpkgs. Without additional library paths miniaudio listed only `NULL Playback Device`; adding both `libpulseaudio` and `alsa-lib` exposed the HDMI output and all four virtual sinks. With the daemon run under `display`, `PULSE_PROP=media.role=External`, and `-audio-device "HTML Display External"`, Music Assistant discovered `html-display-sendspin-test` after TCP 8927 and UDP 5353 were opened, and music played audibly. `wpctl status` showed the `sendspin-go` stream linked to both External sink playback channels. The HDMI master volume was 75% at that observation.
+On the N100 running NixOS 26.05.16147.048a61b1bf7f, three Sendspin implementations were compared:
 
-The [Sendspin module](../config/nixos/modules/sendspin.nix) now carries those tested settings into an independent user service, with the friendly name `html-display`, automatic restart, mDNS discovery and the writable `display` user configuration at `~/.config/sendspin/player.yaml` for persistent client identity. No GUI, protocol bridge, second browser or additional HTML Display controller is required. The prior Squeezelite service and its routing rule have been removed.
+| Client | Reported findings |
+| --- | --- |
+| Go 1.7.0 (Nixpkgs) | Required additional PulseAudio/ALSA library paths. Playback and External routing worked, but after a stream transition the process remained running with repeated zero-valid-sample clock-sync bursts and an established TCP receive queue of 570823 bytes. Restart restored the player. Exact root cause unconfirmed. |
+| Python 5.9.0 (Nixpkgs) | ALSA PipeWire plugin with `PIPEWIRE_NODE=html-display-external` and `PIPEWIRE_ALSA='{ media.role=External }'` routed correctly; no reported stall in short tests, but audible lag and slower stopping compared with Web Kiosk. |
+| C++ 1.0.1 (upstream release) | Manually patched ELF interpreter/library paths, linked through native PipeWire, paired via PIN with Music Assistant over a direct outgoing connection, fast start/stop. Short grouped Spotify, radio and podcast tests were synchronized without manual delay compensation. Long-running test pending. |
 
-The manual test did **not** establish the following; validate on the appliance after deployment:
+The C++ manual test used `-s 192.168.10.12:8927 -o pipewire:html-display-external` and `PIPEWIRE_PROPS='{ media.role=External }'`. `wpctl status` showed both output channels on the External sink; `wpctl inspect` confirmed `media.role = "External"` and `target.object = "html-display-external"`. HDMI master volume was 75%. The requested C++ node latency was 1470/44100 (33.3 ms), compared with Python's 2048/44100 (46.4 ms); these are not measured end-to-end latency values.
 
-- [ ] User service starts after rebuild and cold reboot; no Squeezelite or manual Sendspin process remains.
-- [ ] Music Assistant retains the same Sendspin client ID across service restart, rebuild and reboot; automatic rediscovery/reconnection works after Music Assistant or network interruption.
-- [ ] Sendspin still routes to External after reboot and after idle/resume; confirm role and actual links, not just sink presence.
-- [ ] Chromium, Bluetooth, MPV and (if enabled) VacuumTube suppress Sendspin and release it automatically; Music Assistant transport continues while locally inaudible.
-- [ ] Sendspin volume and mute affect only player audio, not the HDMI master or other playback sources.
-- [ ] Group playback with another Sendspin player stays synchronized, including after local suppression and restoration; assess any HDMI/loopback delay before tuning.
-- [ ] Playback survives browser navigation / kiosk restart and recovers when the audio session is restarted.
+The [package](../config/nixos/modules/sendspin-cpp-package.nix) pins the exact upstream Linux x86-64 release archive and SHA-256 digest, patches it with Nixpkgs' autoPatchelfHook and runs a version smoke test after fixup. It is a binary package for the tested N100, not a source build. The [service module](../config/nixos/modules/sendspin.nix) retains the `sendspin.service` user unit and uses the same native PipeWire output and direct server address. It stores pairing and identity in the display user's private `~/.local/state/sendspin-cli/state`. No extra inbound firewall ports, Avahi daemon, graphical player, additional controller or latency tuning are required by this configuration. See [deployment](deployment.md#music-assistant-and-audio) for migrating the manual C++ state.
+
+Remaining acceptance checks:
+
+- [ ] Build the pinned package and activate the user service; confirm startup at boot and that no manual or old player remains.
+- [ ] Verify identity and PIN pairing persist across service restarts, rebuild and reboot; verify reconnection after Music Assistant or network interruption.
+- [ ] Verify the External role and both actual playback links after reboot and idle/resume; confirm Chromium, Bluetooth, MPV and (if enabled) VacuumTube suppress and restore Sendspin while Music Assistant transport continues.
+- [ ] Confirm individual Sendspin volume and mute leave the HDMI master and other playback sources unchanged.
+- [ ] Extended grouped playback including track changes, pause/resume, no unexpected silence or player disappearance, and synchronization after local suppression/restoration.
+- [ ] Playback survives browser navigation / kiosk restart and recovers after restarting the audio session.
 
 A Web Kiosk information-only view can be controlled separately from Home Assistant; it is not part of the playback service.
 

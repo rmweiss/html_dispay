@@ -493,18 +493,6 @@
       {
         matches = [
           {
-            "application.process.binary" = "sendspin-go";
-            "media.class" = "Stream/Output/Audio";
-          }
-        ];
-        actions.update-props = {
-          "media.role" = "External";
-          "target.object" = "html-display-external";
-        };
-      }
-      {
-        matches = [
-          {
             "application.process.binary" = "chromium";
             "media.class" = "Stream/Output/Audio";
           }
