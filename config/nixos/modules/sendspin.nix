@@ -1,32 +1,35 @@
-{ pkgs, lib, ... }:
+{ pkgs, ... }:
 
+let
+  sendspinCli = pkgs.callPackage ./sendspin-cpp-package.nix { };
+in
 {
-  # The player advertises its HTTP/WebSocket listener over mDNS.
-  # The appliance is intended for a trusted LAN, like its other services.
-  networking.firewall.allowedTCPPorts = [ 8927 ];
-  networking.firewall.allowedUDPPorts = [ 5353 ];
+  # Expose the same packaged executable for status and device diagnostics.
+  environment.systemPackages = [ sendspinCli ];
 
   systemd.user.services.sendspin = {
-    description = "Independent Sendspin music player";
+    description = "Independent Sendspin reference music player";
     wantedBy = [ "default.target" ];
 
     # Reuse the lingering display user's audio session; no Sway dependency.
     unitConfig.ConditionUser = "display";
-    wants = [ "pipewire-pulse.socket" "wireplumber.service" ];
-    after = [ "pipewire-pulse.socket" "wireplumber.service" ];
+    wants = [ "pipewire.socket" "wireplumber.service" ];
+    after = [ "pipewire.socket" "wireplumber.service" ];
+
+    # NixOS quotes the environment value when generating the user unit.
+    # Native PipeWire stream properties, not PulseAudio stream rules.
+    environment.PIPEWIRE_PROPS = "{ media.role=External }";
 
     serviceConfig = {
       Type = "simple";
-      Environment = [
-        # miniaudio loads these libraries dynamically; without them the tested
-        # Nixpkgs 1.7.0 binary enumerated only NULL Playback Device.
-        "LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libpulseaudio pkgs.alsa-lib ]}"
-        "PULSE_PROP=media.role=External"
-        # Retain the client_id written by the manual test (or generated on
-        # first start). Keep this writable and outside the Nix store.
-        "XDG_CONFIG_HOME=%h/.config"
-      ];
-      ExecStart = ''${pkgs.sendspin-go}/bin/sendspin-go -daemon -name html-display -port 8927 -audio-device "HTML Display External" -config %h/.config/sendspin/player.yaml'';
+      # Keep client identity and encrypted pairing outside the Nix store.
+      # %S is the user manager's state root (normally ~/.local/state).
+      StateDirectory = "sendspin-cli";
+      StateDirectoryMode = "0700";
+
+      # Tested outgoing connection; no inbound listener or mDNS required.
+      # Keep software volume control and default latency/buffering.
+      ExecStart = "${sendspinCli}/bin/sendspin-cli -n html-display -s 192.168.10.12:8927 -o pipewire:html-display-external --state-dir %S/sendspin-cli";
       Restart = "always";
       RestartSec = "5s";
     };

@@ -79,33 +79,68 @@ Sway starts Chromium at `file:///etc/html-display/startup.html`, a locally avail
 
 ## Music Assistant and audio
 
-Sendspin runs as the independent `sendspin.service` systemd user unit using `pkgs.sendspin-go` from Nixpkgs. The [Sendspin module](../config/nixos/modules/sendspin.nix) provides the tested runtime libraries and explicitly selects the `HTML Display External` audio device. The service shares the `display` user's PipeWire instance and has no dependency on Sway or the Go controller. Lingering starts user services at boot; membership in `audio` supplies hardware access without a kiosk session.
+Sendspin runs as the independent `sendspin.service` systemd user unit using the C++ reference player. The [local Nix package](../config/nixos/modules/sendspin-cpp-package.nix) pins the tested upstream 1.0.1 x86-64 release and verifies its SHA-256 hash; autoPatchelfHook supplies the ELF interpreter and required libraries. The package is purposely a binary redistribution, not a source build. A version smoke check runs after fixup. The [service module](../config/nixos/modules/sendspin.nix) adds the executable to the system path and starts it as the lingering `display` user, independent of Sway and the Go controller.
 
-Enable Sendspin in Music Assistant and look for the player named `html-display`. Discovery uses mDNS (UDP 5353) and the player listener (TCP 8927); both ports are opened by the module. Use this configuration on a trusted LAN only (or restrict both rules to the trusted interface using NixOS interface-specific firewall options). There is no fixed Slimproto address, separate LMS server or Squeezelite unit anymore. The player's persistent config is `/home/display/.config/sendspin/player.yaml`; keep it writable by `display` and do not delete the saved `client_id` during rebuilds. The service reuses the manual test player's identity if it was saved there, with the final friendly name supplied by the service.
+The service connects **outgoing** to Music Assistant at `192.168.10.12:8927`, as in the successful manual test. Change this address in the module if the server moves. It does not advertise or require an inbound listener, so the former module's TCP 8927 and UDP 5353 firewall openings have been removed; other firewall settings remain unchanged. The Avahi compatibility library is linked by the upstream binary, but direct connection does not require an Avahi daemon.
 
-### Migrating from the manual test and Squeezelite
+Playback goes directly through native PipeWire using `-o pipewire:html-display-external` and `PIPEWIRE_PROPS='{ media.role=External }'`. It uses normal software volume control, default buffering and no manual latency compensation. The player is named `html-display`; initial PIN-based pairing with Music Assistant is required if no existing pairing is migrated. The systemd user unit creates a private state directory (normally `/home/display/.local/state/sendspin-cli`); its `state` file contains identity and sensitive pairing material. Keep it out of Git and do not print its contents.
 
-1. Stop the foreground Sendspin test with Ctrl+C before activating the configuration; otherwise the daemon may compete for TCP 8927 or duplicate the client ID. Stop music on the old player.
-2. Check that the test player's configuration exists and is owned by `display`; don't delete it or generate a new ID unnecessarily.
-3. Apply the new NixOS configuration. Confirm that the former Squeezelite user unit is inactive or absent, and the new Sendspin user unit is active. If an old manually started process or locally installed unit remains, stop it before testing. If the new user unit did not start on activation, start it explicitly or reboot.
-4. Verify discovery, playback, actual audio routing and restart identity using the commands below. After successful migration update Home Assistant automations, groups and Web Kiosk player selections to the Sendspin entity as needed, then remove the obsolete Squeezelite entry from Music Assistant. If the test player's friendly name remains cached in Music Assistant, rename it there instead of recreating the player.
-5. Test the acceptance checklist in [audio architecture](audio.md#sendspin-manual-validation-and-remaining-tests). The prior manual firewall additions are not needed once the declarative rules are active; reboot or inspect the active rules to confirm the configured ports, rather than flushing the firewall.
+### Standalone package build
 
-Rollback is available through the previous NixOS generation (or the previous Git revision followed by a rebuild). Do not run both players as permanent services.
+From the repository checkout, before changing the live configuration:
 
-For a service status check or explicit start/restart from an admin shell:
+```sh
+nix-build --no-out-link -E 'with import <nixpkgs> {}; callPackage ./config/nixos/modules/sendspin-cpp-package.nix {}'
+```
+
+The install check runs the binary's `--version` without requiring an audio device or server. The appliance build has not yet been verified.
+
+### Migrating from the manual C++ test
+
+1. Stop the foreground C++ player with Ctrl+C, and stop any Python test player. Make sure the former Go user service is stopped before reusing the unit name. Do not run two instances using the same C++ identity.
+2. If you want to retain the test player's existing pairing, copy the private state file **before** activating the new service. This does not touch the old Go configuration; it can be used for rollback. Run as an administrator:
 
 ```sh
 display_uid=$(id -u display)
 sudo -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
-  systemctl --user is-active squeezelite.service sendspin.service
-sudo -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
-  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
-  systemctl --user restart sendspin.service
+  systemctl --user stop sendspin.service
+
+sudo -H -u display sh -c '
+  set -eu
+  src="$HOME/.local/state/sendspin-cpp-test/state"
+  dst="$HOME/.local/state/sendspin-cli"
+  install -d -m 0700 "$dst"
+  if [ -f "$src" ] && [ ! -e "$dst/state" ]; then
+    install -m 0600 "$src" "$dst/state"
+    echo "C++ test identity and pairing copied"
+  else
+    echo "No test state found, or permanent state already exists; nothing overwritten"
+  fi
+'
 ```
 
-The expected status is inactive (or not found) for Squeezelite and active for Sendspin. The restart command interrupts music; use it when testing identity persistence, not during normal playback.
+These paths assume the standard user state root (`~/.local/state`), as on the test appliance. If the permanent state already exists, do not overwrite it; decide which identity to keep. If no test state exists, the new player can be paired normally.
+
+3. Apply the configuration with the normal [Git deployment](git-deployment.md#routine-deployment) workflow. Use `nixos-rebuild test` first if you want to activate without setting the next boot default. Check the user unit and its logs; restart it explicitly if it did not start on activation.
+4. Confirm the C++ player appears in Music Assistant (rename the existing player there if the friendly name is cached). If asked for a PIN, obtain it from the service logs or the local control socket. Do not disable pairing. Verify playback and the state persists through restart. Update affected groups, Home Assistant automations and Web Kiosk selections if necessary; only remove obsolete Go/Python/Squeezelite player entries after validation.
+5. Complete the [acceptance checklist](audio.md#sendspin-manual-validation-and-remaining-tests). Old temporary firewall rules should no longer be necessary; do not flush unrelated rules.
+
+Rollback is available through the previous NixOS generation or previous Git revision followed by a rebuild. The Go config and C++ test state are intentionally left intact.
+
+For service status and local player diagnostics from an admin shell:
+
+```sh
+display_uid=$(id -u display)
+sudo -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$display_uid/bus" \
+  systemctl --user status sendspin.service --no-pager
+
+sudo -H -u display env XDG_RUNTIME_DIR="/run/user/$display_uid" \
+  sendspin-cli status
+```
+
+The local player status can include pairing information; do not share PINs or secrets. The previous Go service used the same unit name, so confirm the executable is `sendspin-cli`, not `sendspin-go`.
 
 The tested card is `alsa_card.pci-0000_00_1f.3`, with profile `output:hdmi-stereo` and sink `alsa_output.pci-0000_00_1f.3.hdmi-stereo`. These identifiers appear in the profile preference and role output configuration; review both when changing hardware or HDMI connectors. Sink `priority.session` alone did not select the HDMI card profile. Profile restoration alone also did not retain HDMI across reboot. Explicit profile preference with restoration disabled did.
 
@@ -148,9 +183,9 @@ Expected routing is Sendspin → External role sink → HDMI and Chromium → Br
 
 - **Dummy Output / no card:** check `id display`, device permissions under `/dev/snd`, session state, and WirePlumber logs. Lingering alone does not grant hardware access.
 - **Analog output:** inspect card profiles and confirm the deployed profile preference matches the card. The manual test used `wpctl set-profile CARD_ID 4`; index 4 was HDMI on this device, not a portable constant.
-- **Player absent in Music Assistant:** check Sendspin service/logs, Music Assistant's Sendspin support, mDNS reachability and TCP 8927 / UDP 5353 on the trusted LAN. Audio-output initialization failure can prevent the player from connecting.
+- **Player absent in Music Assistant:** check Sendspin service/logs, the direct server address and outgoing TCP 8927 reachability, Music Assistant's Sendspin support and pairing state. Audio-output initialization failure can prevent the player from connecting.
 - **WirePlumber dependency error mentioning quoted support.export-core:** retain the raw SPA-JSON component fragment in `configPackages`. After correcting it, use `systemctl --user reset-failed wireplumber.service sendspin.service` in the display session before restarting.
 - **Delayed return of music:** compare browser pause with navigation to a silent page. The observed difference suggests retained browser stream lifetime; changing Music Assistant transport does not solve activity detection.
-- **Sendspin lists only NULL Playback Device:** inspect the service environment for the Nix library paths. Verify that PipeWire PulseAudio is accessible in the `display` session and the External sink is present. The explicit device must match `HTML Display External`; do not fall back to the physical HDMI output.
+- **Sendspin output missing:** run `sendspin-cli -l` as the `display` user with its `XDG_RUNTIME_DIR`. Verify native PipeWire is available and `html-display-external` appears. Inspect the active playback node for the External role and its target; do not fall back to the physical HDMI output.
 
 Validate independent playback after reboot, priority recovery, short effects, multiple browser streams, volume isolation, synchronization and deliberate kiosk restart separately. See the [Sendspin acceptance checklist](audio.md#sendspin-manual-validation-and-remaining-tests) for what has and has not been tested.
