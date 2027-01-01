@@ -28,8 +28,9 @@ in
       StateDirectoryMode = "0700";
 
       # Tested outgoing connection; no inbound listener or mDNS required.
+      # Allow playback without PIN pairing; retain the configured server and state.
       # Keep software volume control and default latency/buffering.
-      ExecStart = "${sendspinCli}/bin/sendspin-cli -n html-display -s 192.168.10.12:8927 -o pipewire:html-display-external --state-dir %S/sendspin-cli";
+      ExecStart = "${sendspinCli}/bin/sendspin-cli -n html-display -s 192.168.10.12:8927 -o pipewire:html-display-external --state-dir %S/sendspin-cli --allow-unpaired";
       Restart = "always";
       RestartSec = "5s";
     };
