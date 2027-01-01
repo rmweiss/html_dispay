@@ -83,7 +83,7 @@ Sendspin runs as the independent `sendspin.service` systemd user unit using the 
 
 The service connects **outgoing** to Music Assistant at `192.168.10.12:8927`, as in the successful manual test. Change this address in the module if the server moves. It does not advertise or require an inbound listener, so the former module's TCP 8927 and UDP 5353 firewall openings have been removed; other firewall settings remain unchanged. The Avahi compatibility library is linked by the upstream binary, but direct connection does not require an Avahi daemon.
 
-Playback goes directly through native PipeWire using `-o pipewire:html-display-external` and `PIPEWIRE_PROPS='{ media.role=External }'`. It uses normal software volume control, default buffering and no manual latency compensation. The player is named `html-display`; initial PIN-based pairing with Music Assistant is required if no existing pairing is migrated. The systemd user unit creates a private state directory (normally `/home/display/.local/state/sendspin-cli`); its `state` file contains identity and sensitive pairing material. Keep it out of Git and do not print its contents.
+Playback goes directly through native PipeWire using `-o pipewire:html-display-external` and `PIPEWIRE_PROPS='{ media.role=External }'`. It uses normal software volume control, default buffering and no manual latency compensation. The player is named `html-display` and uses `--allow-unpaired` to permit playback without PIN pairing. Existing pairing information is retained. This is a deliberate convenience trade-off for the configured LAN server: the direct server address limits where the client connects but does not authenticate an unpaired server. The systemd user unit creates a private state directory (normally `/home/display/.local/state/sendspin-cli`); its `state` file contains identity and sensitive pairing material. Keep it out of Git and do not print its contents.
 
 ### Standalone package build
 
@@ -120,10 +120,10 @@ sudo -H -u display sh -c '
 '
 ```
 
-These paths assume the standard user state root (`~/.local/state`), as on the test appliance. If the permanent state already exists, do not overwrite it; decide which identity to keep. If no test state exists, the new player can be paired normally.
+These paths assume the standard user state root (`~/.local/state`), as on the test appliance. If the permanent state already exists, do not overwrite it; decide which identity to keep. If no test state exists, the new player can connect without pairing, or be paired normally if desired.
 
 3. Apply the configuration with the normal [Git deployment](git-deployment.md#routine-deployment) workflow. Use `nixos-rebuild test` first if you want to activate without setting the next boot default. Check the user unit and its logs; restart it explicitly if it did not start on activation.
-4. Confirm the C++ player appears in Music Assistant (rename the existing player there if the friendly name is cached). If asked for a PIN, obtain it from the service logs or the local control socket. Do not disable pairing. Verify playback and the state persists through restart. Update affected groups, Home Assistant automations and Web Kiosk selections if necessary; only remove obsolete Go/Python/Squeezelite player entries after validation.
+4. Confirm the C++ player appears in Music Assistant (rename the existing player there if the friendly name is cached). If Music Assistant asks to pair, select its unpaired connection option if offered. If a paired connection is preferred, obtain the PIN from the service logs or the local control socket. Verify playback and stable identity through restart. Update affected groups, Home Assistant automations and Web Kiosk selections if necessary; only remove obsolete Go/Python/Squeezelite player entries after validation.
 5. Complete the [acceptance checklist](audio.md#sendspin-manual-validation-and-remaining-tests). Old temporary firewall rules should no longer be necessary; do not flush unrelated rules.
 
 Rollback is available through the previous NixOS generation or previous Git revision followed by a rebuild. The Go config and C++ test state are intentionally left intact.
